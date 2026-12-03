@@ -6,7 +6,7 @@ import {
   type FormEvent,
 } from "react";
 
-import { signIn } from "next-auth/react";
+import { getSession, signIn, signOut } from "next-auth/react";
 
 import {
   useRouter,
@@ -29,19 +29,13 @@ import {
 } from "lucide-react";
 
 /**
- * Only permit safe, same-origin internal callback paths.
+ * Accept only internal seller routes as post-login destinations.
  *
- * Examples:
- * /seller
- * /seller/business-id
- * /seller/business-id?tab=products
- *
- * External URLs, protocol-relative URLs, backslashes,
- * control characters, and invalid URLs fall back to /seller.
+ * This ensures that a normal seller login always falls back to /seller,
+ * and prevents a seller callback from sending the user to an external site,
+ * a buyer page, or back to the login/signup pages.
  */
-function getSafeCallbackUrl(
-  value: string | null
-): string {
+function getSafeCallbackUrl(value: string | null): string {
   const fallback = "/seller";
   const baseUrl = "https://remarket.invalid";
 
@@ -56,27 +50,47 @@ function getSafeCallbackUrl(
   }
 
   try {
-    const parsedUrl = new URL(
-      value,
-      baseUrl
-    );
+    const parsedUrl = new URL(value, baseUrl);
+    const pathname = parsedUrl.pathname;
+
+    const isSellerRoute =
+      pathname === "/seller" || pathname.startsWith("/seller/");
+
+    const isAuthenticationRoute =
+      pathname === "/seller/login" ||
+      pathname.startsWith("/seller/login/") ||
+      pathname === "/seller/signup" ||
+      pathname.startsWith("/seller/signup/");
 
     if (
       parsedUrl.origin !== baseUrl ||
-      !parsedUrl.pathname.startsWith("/") ||
-      parsedUrl.pathname.startsWith("//")
+      !isSellerRoute ||
+      isAuthenticationRoute
     ) {
       return fallback;
     }
 
-    return (
-      parsedUrl.pathname +
-      parsedUrl.search +
-      parsedUrl.hash
-    );
+    return `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`;
   } catch {
     return fallback;
   }
+}
+
+type SellerSessionUser = {
+  id?: unknown;
+  email?: unknown;
+  role?: unknown;
+};
+
+function getSessionUser(session: unknown): SellerSessionUser | null {
+  if (typeof session !== "object" || session === null) return null;
+
+  const user = (session as { user?: unknown }).user;
+  if (typeof user !== "object" || user === null || Array.isArray(user)) {
+    return null;
+  }
+
+  return user as SellerSessionUser;
 }
 
 function SellerLoginContent() {
@@ -108,17 +122,12 @@ function SellerLoginContent() {
       callbackUrl
     )}`;
 
-  async function submit(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (loading) {
-      return;
-    }
+    if (loading) return;
 
-    const trimmedEmail = email.trim();
-
+    const trimmedEmail = email.trim().toLowerCase();
     setError("");
 
     if (!trimmedEmail) {
@@ -132,45 +141,73 @@ function SellerLoginContent() {
     }
 
     setLoading(true);
+    let credentialsAccepted = false;
 
     try {
-      const result = await signIn(
-        "credentials",
-        {
-          email: trimmedEmail,
-          password,
-          redirect: false,
-          callbackUrl,
-        }
-      );
+      const result = await signIn("credentials", {
+        email: trimmedEmail,
+        password,
+        redirect: false,
+        callbackUrl,
+      });
 
-      if (
-        !result ||
-        result.error ||
-        result.ok !== true
-      ) {
-        setError(
-          "Invalid email or password."
-        );
+      if (!result || result.error || result.ok !== true) {
+        setError("Invalid email or password. Please check your details and try again.");
+        return;
+      }
+
+      credentialsAccepted = true;
+
+      // Do not redirect based only on signIn().ok. The credentials provider
+      // accepts multiple account roles, so verify the newly issued session.
+      const session = await getSession();
+      const sessionUser = getSessionUser(session);
+      const sessionEmail =
+        typeof sessionUser?.email === "string"
+          ? sessionUser.email.trim().toLowerCase()
+          : "";
+
+      const isVerifiedSellerSession =
+        typeof sessionUser?.id === "string" &&
+        sessionUser.id.trim().length > 0 &&
+        sessionUser.role === "SELLER" &&
+        sessionEmail === trimmedEmail;
+
+      if (!isVerifiedSellerSession) {
+        // The shared credentials provider may authenticate a buyer or admin
+        // account too. Clear that session rather than leaving the wrong role
+        // signed in through the seller portal.
+        await signOut({ redirect: false }).catch((signOutError) => {
+          console.error("Unable to clear non-seller session:", signOutError);
+        });
+
+        if (sessionUser?.role === "BUYER") {
+          setError("This is a buyer account. Please sign in through the buyer login page.");
+        } else if (sessionUser?.role === "ADMIN") {
+          setError("This account does not have seller access. Please use the appropriate sign-in page.");
+        } else {
+          setError("We could not confirm your seller session. Please try again.");
+        }
 
         return;
       }
 
-      /**
-       * Return to the validated internal path
-       * rather than always redirecting to /seller.
-       */
-      router.push(callbackUrl);
+      // With no callbackUrl, callbackUrl resolves to /seller. A valid seller
+      // callback can only target another internal seller page.
+      router.replace(callbackUrl);
       router.refresh();
     } catch (loginError) {
-      console.error(
-        "Seller login error:",
-        loginError
-      );
+      console.error("Seller login error:", loginError);
 
-      setError(
-        "Something went wrong. Please try again."
-      );
+      // If credentials were accepted but session verification failed, clear
+      // the uncertain session so the next attempt starts from a clean state.
+      if (credentialsAccepted) {
+        await signOut({ redirect: false }).catch((signOutError) => {
+          console.error("Unable to clear unverified session:", signOutError);
+        });
+      }
+
+      setError("We could not complete your sign-in. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -263,7 +300,7 @@ function SellerLoginContent() {
                       setError("");
                     }
                   }}
-                  autoComplete="email"
+                  autoComplete="username"
                   autoCapitalize="none"
                   spellCheck={false}
                   required

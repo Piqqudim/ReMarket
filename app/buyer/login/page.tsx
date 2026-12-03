@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { signOut } from "@/lib/client-auth";
 import { getSession, signIn } from "next-auth/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,8 +17,73 @@ import {
   Store,
 } from "lucide-react";
 
-export default function BuyerLogin() {
+/**
+ * Keep post-login navigation on this ReMarket origin. By default, a buyer
+ * lands on /profile, which is the existing role-aware buyer account page.
+ * Seller, admin, authentication and API routes are not valid buyer callbacks.
+ */
+function getSafeBuyerCallbackUrl(value: string | null): string {
+  const fallback = "/profile";
+  const baseUrl = "https://remarket.invalid";
+
+  if (
+    !value ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    /[\u0000-\u001F\u007F]/.test(value)
+  ) {
+    return fallback;
+  }
+
+  try {
+    const parsedUrl = new URL(value, baseUrl);
+    const pathname = parsedUrl.pathname;
+    const isRestrictedRoute =
+      pathname === "/admin" ||
+      pathname.startsWith("/admin/") ||
+      pathname === "/seller" ||
+      pathname.startsWith("/seller/") ||
+      pathname === "/buyer/login" ||
+      pathname.startsWith("/buyer/login/") ||
+      pathname === "/buyer/signup" ||
+      pathname.startsWith("/buyer/signup/") ||
+      pathname === "/api" ||
+      pathname.startsWith("/api/");
+
+    if (parsedUrl.origin !== baseUrl || isRestrictedRoute) {
+      return fallback;
+    }
+
+    return `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`;
+  } catch {
+    return fallback;
+  }
+}
+
+type BuyerSessionUser = {
+  id?: unknown;
+  email?: unknown;
+  role?: unknown;
+};
+
+function getSessionUser(session: unknown): BuyerSessionUser | null {
+  if (typeof session !== "object" || session === null) return null;
+
+  const user = (session as { user?: unknown }).user;
+  if (typeof user !== "object" || user === null || Array.isArray(user)) {
+    return null;
+  }
+
+  return user as BuyerSessionUser;
+}
+
+function BuyerLoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const callbackUrl = getSafeBuyerCallbackUrl(
+    searchParams.get("callbackUrl"),
+  );
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -35,7 +100,7 @@ export default function BuyerLogin() {
 
     if (loading) return;
 
-    const trimmedEmail = email.trim();
+    const trimmedEmail = email.trim().toLowerCase();
 
     setError("");
 
@@ -60,7 +125,7 @@ export default function BuyerLogin() {
         email: trimmedEmail,
         password,
         redirect: false,
-        callbackUrl: "/",
+        callbackUrl,
       });
 
       if (!result || result.error || result.ok !== true) {
@@ -70,20 +135,43 @@ export default function BuyerLogin() {
 
       cleanupRequired = true;
       const session = await getSession();
+      const sessionUser = getSessionUser(session);
+      const sessionEmail =
+        typeof sessionUser?.email === "string"
+          ? sessionUser.email.trim().toLowerCase()
+          : "";
 
-      // This client-side check improves the buyer login experience. Server-side
-      // authorization must still enforce role restrictions on protected routes.
-      if (!session?.user || session.user.role !== "BUYER") {
-        await signOut({ redirect: false });
+      // Credentials are shared by buyer, seller and admin accounts. Verify
+      // the newly issued session before navigating to a buyer destination.
+      if (
+        typeof sessionUser?.id !== "string" ||
+        !sessionUser.id.trim() ||
+        sessionUser.role !== "BUYER" ||
+        sessionEmail !== trimmedEmail
+      ) {
+        await signOut({ redirect: false }).catch((signOutError) => {
+          console.error("Unable to clear non-buyer session:", signOutError);
+        });
         cleanupRequired = false;
-        setError(
-          "Unable to sign in with this account on the buyer login page."
-        );
+
+        if (sessionUser?.role === "SELLER") {
+          setError(
+            "This is a seller account. Please sign in through the seller login page."
+          );
+        } else if (sessionUser?.role === "ADMIN") {
+          setError(
+            "This account cannot sign in through the buyer login page."
+          );
+        } else {
+          setError(
+            "We could not verify your buyer session. Please try signing in again."
+          );
+        }
         return;
       }
 
       cleanupRequired = false;
-      router.replace("/");
+      router.replace(callbackUrl);
       router.refresh();
     } catch (loginError) {
       console.error("Buyer login error:", loginError);
@@ -167,7 +255,7 @@ export default function BuyerLogin() {
                         setEmail(event.target.value);
                         clearError();
                       }}
-                      autoComplete="email"
+                      autoComplete="username"
                       autoCapitalize="none"
                       spellCheck={false}
                       maxLength={254}
@@ -292,5 +380,25 @@ export default function BuyerLogin() {
         </div>
       </section>
     </main>
+  );
+}
+
+export default function BuyerLogin() {
+  return (
+    <Suspense
+      fallback={
+        <main className="rm-storefront flex min-h-dvh items-center justify-center px-4">
+          <div className="flex items-center gap-3 text-xs font-semibold text-[var(--rm-muted)]">
+            <LoaderCircle
+              aria-hidden="true"
+              className="h-5 w-5 animate-spin text-[var(--rm-coral)]"
+            />
+            Loading buyer login...
+          </div>
+        </main>
+      }
+    >
+      <BuyerLoginContent />
+    </Suspense>
   );
 }
