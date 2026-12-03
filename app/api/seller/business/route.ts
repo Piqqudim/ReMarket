@@ -538,8 +538,10 @@ async function notifyAdminsOfBusinessUpdate(
 
 /* GET */
 export async function GET() {
-  // An existing active business is required.
-  const auth = await requireSeller();
+  // The seller dashboard must be accessible before a seller has created an
+  // active business. The dashboard includes a first-business setup flow, so
+  // this endpoint authenticates the seller account and may return business:null.
+  const auth = await requireSellerAccount();
 
   if (!auth.authorized) {
     return auth.response;

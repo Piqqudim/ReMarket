@@ -8,10 +8,7 @@ import {
 
 import { getSession, signIn, signOut } from "next-auth/react";
 
-import {
-  useRouter,
-  useSearchParams,
-} from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 import Link from "next/link";
 
@@ -100,7 +97,6 @@ function SellerLoginContent() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const router = useRouter();
   const searchParams = useSearchParams();
 
   /**
@@ -194,8 +190,9 @@ function SellerLoginContent() {
 
       // With no callbackUrl, callbackUrl resolves to /seller. A valid seller
       // callback can only target another internal seller page.
-      router.replace(callbackUrl);
-      router.refresh();
+      // Use a full document navigation so the newly issued NextAuth cookie
+      // is sent with the first request to the seller dashboard.
+      window.location.replace(callbackUrl);
     } catch (loginError) {
       console.error("Seller login error:", loginError);
 
