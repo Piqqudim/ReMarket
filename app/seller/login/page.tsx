@@ -148,7 +148,7 @@ function SellerLoginContent() {
       });
 
       if (!result || result.error || result.ok !== true) {
-        setError("Invalid email or password. Please check your details and try again.");
+        setError("Unable to sign in. Check your email and password. New accounts must verify their email before signing in.");
         return;
       }
 
@@ -432,6 +432,11 @@ function SellerLoginContent() {
               )}
             </button>
           </form>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold">
+            <Link href={`/verify-email?email=${encodeURIComponent(email.trim())}&role=SELLER`} className="text-[var(--rm-coral-dark)] hover:underline">Resend verification email</Link>
+            <Link href="/forgot-password" className="text-[var(--rm-coral-dark)] hover:underline">Forgot password?</Link>
+          </div>
 
           {/* Seller signup */}
 

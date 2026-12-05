@@ -283,6 +283,8 @@ export async function GET() {
               deliveryPhone: true,
               deliveryAddress: true,
               deliveryArea: true,
+              deliveryLga: true,
+              deliveryState: true,
               deliveryLandmark: true,
               deliveryNotes: true,
               buyer: {

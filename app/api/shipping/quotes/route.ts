@@ -44,6 +44,8 @@ type DeliveryDetails = {
   deliveryPhone: string;
   deliveryAddress: string;
   deliveryArea: string;
+  deliveryLga: string;
+  deliveryState: string;
   deliveryLandmark: string | null;
   deliveryNotes: string | null;
 };
@@ -88,6 +90,23 @@ function text(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
+function buildShipbubbleAddress(...values: Array<string | null | undefined>): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    for (const component of value.split(",")) {
+      const cleaned = component.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parts.push(cleaned);
+    }
+  }
+  return parts.join(", ");
+}
+
 async function readJson(request: Request): Promise<unknown> {
   const contentLength = request.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_BODY_BYTES) {
@@ -110,6 +129,8 @@ function validateDelivery(value: unknown): DeliveryDetails {
   const phone = text(value.deliveryPhone, 30);
   const address = text(value.deliveryAddress, 300);
   const area = text(value.deliveryArea, 100);
+  const lga = text(value.deliveryLga, 100);
+  const state = text(value.deliveryState, 100);
   const landmark = text(value.deliveryLandmark, 150) || null;
   const notes = text(value.deliveryNotes, 300) || null;
   const digits = phone.replace(/\D/g, "");
@@ -120,11 +141,15 @@ function validateDelivery(value: unknown): DeliveryDetails {
   }
   if (address.length < 5) throw new QuoteRouteError("Enter a complete street delivery address.");
   if (area.length < 2) throw new QuoteRouteError("Enter a valid area or neighbourhood.");
+  if (lga.length < 2) throw new QuoteRouteError("Enter the delivery Local Government Area (LGA).");
+  if (state.length < 2) throw new QuoteRouteError("Enter the delivery state.");
   return {
     deliveryRecipient: recipient,
     deliveryPhone: phone,
     deliveryAddress: address,
     deliveryArea: area,
+    deliveryLga: lga,
+    deliveryState: state,
     deliveryLandmark: landmark,
     deliveryNotes: notes,
   };
@@ -433,7 +458,13 @@ export async function POST(request: Request) {
 
     if (!groups.size || itemsSubtotal <= 0) throw new QuoteRouteError("Your cart does not contain valid products.", 400);
 
-    const combinedReceiverAddress = `${delivery.deliveryAddress}, ${delivery.deliveryArea}, Nigeria`;
+    const combinedReceiverAddress = buildShipbubbleAddress(
+      delivery.deliveryAddress,
+      delivery.deliveryArea,
+      delivery.deliveryLga,
+      delivery.deliveryState,
+      "Nigeria",
+    );
     const receiver = await getReceiverAddressCode({
       userId: access.user.id,
       name: delivery.deliveryRecipient,
@@ -525,6 +556,8 @@ export async function POST(request: Request) {
         deliveryPhone: delivery.deliveryPhone,
         deliveryAddress: delivery.deliveryAddress,
         deliveryArea: delivery.deliveryArea,
+        deliveryLga: delivery.deliveryLga,
+        deliveryState: delivery.deliveryState,
         deliveryLandmark: delivery.deliveryLandmark,
         deliveryNotes: delivery.deliveryNotes,
         receiverAddressCode: receiver.addressCode,

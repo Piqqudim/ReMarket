@@ -250,6 +250,8 @@ export async function GET(request: NextRequest) {
            */
 
           acceptedAt: true,
+          processingStartedAt: true,
+          readyForDispatchAt: true,
           rejectedAt: true,
           dispatchedAt: true,
           deliveredAt: true,
@@ -278,6 +280,8 @@ export async function GET(request: NextRequest) {
               deliveryPhone: true,
               deliveryAddress: true,
               deliveryArea: true,
+              deliveryLga: true,
+              deliveryState: true,
               deliveryLandmark: true,
               deliveryNotes: true,
             },
@@ -325,6 +329,19 @@ export async function GET(request: NextRequest) {
               inTransitAt: true,
               deliveredAt: true,
               failureReason: true,
+              trackingEvents: {
+                orderBy: { createdAt: "desc" },
+                take: 30,
+                select: {
+                  id: true,
+                  status: true,
+                  statusLabel: true,
+                  message: true,
+                  location: true,
+                  occurredAt: true,
+                  createdAt: true,
+                },
+              },
             },
           },
         },

@@ -129,7 +129,7 @@ function BuyerLoginContent() {
       });
 
       if (!result || result.error || result.ok !== true) {
-        setError("Invalid email or password.");
+        setError("Unable to sign in. Check your email and password. New accounts must verify their email before signing in.");
         return;
       }
 
@@ -359,6 +359,11 @@ function BuyerLoginContent() {
                   )}
                 </button>
               </form>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold">
+                <Link href={`/verify-email?email=${encodeURIComponent(email.trim())}&role=BUYER`} className="text-[var(--rm-coral-dark)] hover:underline">Resend verification email</Link>
+                <Link href="/forgot-password" className="text-[var(--rm-coral-dark)] hover:underline">Forgot password?</Link>
+              </div>
 
               <div className="mt-6 border-t border-[var(--rm-border)] pt-5 text-center">
                 <p className="text-sm text-[var(--rm-muted)]">

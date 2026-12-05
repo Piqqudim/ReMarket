@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
-import bcrypt from "bcryptjs";
 
 import { prisma } from "@/lib/prisma";
+import { getPasswordPolicyError } from "@/lib/password-policy";
+import { issueAccountSecurityToken } from "@/lib/account-security";
+import { hashUserPassword } from "@/lib/password-hashing";
 import {
   attachReferralAtSignup,
   ReferralServiceError,
 } from "@/lib/referrals";
 
-const MIN_PASSWORD_LENGTH = 8;
-const MAX_BCRYPT_PASSWORD_BYTES = 72;
 const MAX_NAME_LENGTH = 200;
 const MAX_EMAIL_LENGTH = 320;
 
@@ -227,51 +227,11 @@ export async function POST(request: Request) {
      * -----------------------------------------
      */
 
-    if (!password) {
+    const passwordError = getPasswordPolicyError(password);
+    if (passwordError) {
       return NextResponse.json(
-        {
-          error: "Password is required.",
-        },
-        {
-          status: 400,
-          headers: jsonHeaders(),
-        }
-      );
-    }
-
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return NextResponse.json(
-        {
-          error:
-            `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
-        },
-        {
-          status: 400,
-          headers: jsonHeaders(),
-        }
-      );
-    }
-
-    /*
-     * Bcrypt's input limit is measured in bytes.
-     * Non-ASCII characters can use multiple UTF-8 bytes,
-     * so checking password.length alone is insufficient.
-     */
-    const passwordBytes = Buffer.byteLength(
-      password,
-      "utf8"
-    );
-
-    if (passwordBytes > MAX_BCRYPT_PASSWORD_BYTES) {
-      return NextResponse.json(
-        {
-          error:
-            "Password is too long. It must not exceed 72 UTF-8 bytes.",
-        },
-        {
-          status: 400,
-          headers: jsonHeaders(),
-        }
+        { error: passwordError },
+        { status: 400, headers: jsonHeaders() }
       );
     }
 
@@ -314,10 +274,7 @@ export async function POST(request: Request) {
      * -----------------------------------------
      */
 
-    const passwordHash = await bcrypt.hash(
-      password,
-      12
-    );
+    const passwordHash = await hashUserPassword(password);
 
     /*
      * -----------------------------------------
@@ -370,12 +327,33 @@ export async function POST(request: Request) {
       }
     );
 
+
+    // New buyer/seller accounts remain unable to sign in until the email
+    // address is verified. If delivery fails, the account remains safely
+    // pending and the user can request another message from the verify page.
+    let verificationEmailSent = false;
+    try {
+      await issueAccountSecurityToken({
+        userId: user.id,
+        email: user.email,
+        name: user.name,
+        type: "EMAIL_VERIFICATION",
+      });
+      verificationEmailSent = true;
+    } catch (emailError) {
+      console.error("ACCOUNT_VERIFICATION_EMAIL_SEND_ERROR:", emailError);
+    }
+
     /*
      * Never return the password or password hash.
      */
     return NextResponse.json(
       {
-        message: "Seller account created successfully.",
+        message: verificationEmailSent
+          ? "Seller account created. Check your email to verify it before signing in."
+          : "Seller account created, but we could not send the verification email. Use the resend option on the verification page.",
+        verificationRequired: true,
+        verificationEmailSent,
         user,
       },
       {

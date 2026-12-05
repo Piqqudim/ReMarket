@@ -10,6 +10,7 @@ import {
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { getPasswordPolicyError, getPasswordRequirements } from "@/lib/password-policy";
 
 import {
   Store,
@@ -134,8 +135,9 @@ function SellerSignupContent() {
       return;
     }
 
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    const passwordError = getPasswordPolicyError(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 
@@ -181,11 +183,11 @@ function SellerSignupContent() {
       signupSucceeded = true;
       setCompleted(true);
       setSuccess(
-        "Your seller account has been created. Redirecting to login..."
+        "Your seller account has been created. Check your email and verify your address before signing in."
       );
 
       redirectTimer.current = window.setTimeout(() => {
-        router.push(loginUrl);
+        router.push(`/verify-email?email=${encodeURIComponent(cleanEmail)}&role=SELLER`);
       }, 800);
     } catch (signupError) {
       console.error("Seller signup error:", signupError);
@@ -310,6 +312,9 @@ function SellerSignupContent() {
                       className="rm-input h-11 pl-10 pr-3.5"
                     />
                   </div>
+                  <p className="mt-1.5 text-[11px] leading-5 text-[var(--rm-muted)]">
+                    Use an existing email address that you can access. It must already exist because we send a verification link to it.
+                  </p>
                 </div>
 
                 {/* Password */}
@@ -333,7 +338,7 @@ function SellerSignupContent() {
                         clearMessages();
                       }}
                       autoComplete="new-password"
-                      minLength={8}
+                      minLength={12}
                       required
                       disabled={loading || completed}
                       className="rm-input h-11 pl-10 pr-11"
@@ -353,9 +358,13 @@ function SellerSignupContent() {
                       )}
                     </button>
                   </div>
-                  <p className="mt-1.5 text-[11px] text-[var(--rm-muted)]">
-                    Use at least 8 characters.
-                  </p>
+                  <ul className="mt-2 grid gap-1 text-[11px] sm:grid-cols-2" aria-label="Password requirements">
+                    {getPasswordRequirements(password).map((requirement) => (
+                      <li key={requirement.id} className={requirement.met ? "text-[var(--rm-green)]" : "text-[var(--rm-muted)]"}>
+                        <span aria-hidden="true">{requirement.met ? "✓" : "•"}</span> {requirement.label}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
 
                 {/* Confirm password */}
@@ -379,7 +388,7 @@ function SellerSignupContent() {
                         clearMessages();
                       }}
                       autoComplete="new-password"
-                      minLength={8}
+                      minLength={12}
                       required
                       disabled={loading || completed}
                       className="rm-input h-11 pl-10 pr-11"

@@ -244,11 +244,23 @@ enum NotificationChannel {
  */
 enum NotificationDeliveryStatus {
   PENDING
-  PROCESSING
-  CANCELLED
   SENT
   DELIVERED
   FAILED
+  PROCESSING
+  CANCELLED
+}
+
+enum ProductReviewStatus {
+  PUBLISHED
+  HIDDEN
+  REMOVED
+}
+
+enum ProductReviewReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
 }
 
 /**
@@ -303,7 +315,6 @@ enum NotificationType {
   ORDER_CANCELLED
 
   REVIEW_RECEIVED
-  REVIEW_INVITATION
   REVIEW_REPLIED
   REVIEW_REPORTED
   REVIEW_REMOVED
@@ -317,23 +328,12 @@ enum NotificationType {
   SECURITY_ALERT
 
   SYSTEM_ANNOUNCEMENT
+  REVIEW_INVITATION
 }
 
 /**
  * Audience for admin-created announcements.
  */
-enum ProductReviewStatus {
-  PUBLISHED
-  HIDDEN
-  REMOVED
-}
-
-enum ProductReviewReportStatus {
-  OPEN
-  REVIEWED
-  DISMISSED
-}
-
 enum NotificationAudience {
   EVERYONE
   BUYERS
@@ -367,6 +367,11 @@ enum UserAccountStatus {
   SUSPENDED
 }
 
+enum AccountSecurityTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
 
 
 /**
@@ -383,9 +388,13 @@ model User {
   accountStatus UserAccountStatus @default(ACTIVE)
   suspendedAt   DateTime?
   name          String?
+  emailVerifiedAt DateTime?
+  passwordChangedAt DateTime?
   createdAt     DateTime          @default(now())
 
   savedListings SavedListing[]
+
+  accountSecurityTokens AccountSecurityToken[]
 
   /**
    * REFERRALS
@@ -476,12 +485,14 @@ model User {
   settlements    SellerSettlement[]    @relation("SellerSettlementSeller")
   payouts        SellerPayout[]        @relation("SellerPayoutSeller")
 
-  // Reviews written for individual products and historical seller ownership.
+  // Reviews written for individual products.
   productReviews ProductReview[]
   productReviewsAsSeller ProductReview[] @relation("ProductReviewSeller")
-  productReviewResponses ProductReview[] @relation("ProductReviewResponder")
-  productReviewReports ProductReviewReport[] @relation("ProductReviewReporter")
-  productReviewModerations ProductReviewModerationLog[] @relation("ProductReviewModerator")
+  productReviewSellerResponses ProductReview[] @relation("ProductReviewSellerResponseBy")
+  productReviewReports ProductReviewReport[] @relation("ProductReviewReportReporter")
+  productReviewModerationLogs ProductReviewModerationLog[] @relation("ProductReviewModerationModerator")
+
+  // Browser push subscriptions are owned by a user and can be revoked independently.
   pushSubscriptions PushSubscription[]
 
   // Saved Shipbubble delivery quotes and validated address codes.
@@ -490,6 +501,24 @@ model User {
   shipbubbleAddresses   ShipbubbleAddress[]
 
   adminAuditLogs            AdminAuditLog[]    @relation("AdminAuditActor")
+}
+
+/**
+ * Single-use, time-limited account verification and password-reset tokens.
+ * Only SHA-256 token hashes are stored; raw tokens are emailed once.
+ */
+model AccountSecurityToken {
+  id        String                   @id @default(cuid())
+  userId    String
+  user      User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      AccountSecurityTokenType
+  tokenHash String                   @unique
+  expiresAt DateTime
+  consumedAt DateTime?
+  createdAt DateTime                 @default(now())
+
+  @@index([userId, type, createdAt])
+  @@index([type, expiresAt])
 }
 
 /**
@@ -1335,6 +1364,11 @@ model NotificationDelivery {
 
   status NotificationDeliveryStatus @default(PENDING)
 
+  attemptCount Int @default(0)
+  lastAttemptAt DateTime?
+  lockedAt DateTime?
+  nextAttemptAt DateTime @default(now())
+
   sentAt      DateTime?
   deliveredAt DateTime?
   failedAt    DateTime?
@@ -1342,10 +1376,6 @@ model NotificationDelivery {
   providerMessageId String?
 
   error String?
-  attemptCount Int @default(0)
-  nextAttemptAt DateTime @default(now())
-  lockedAt DateTime?
-  lastAttemptAt DateTime?
 
   attempts NotificationDeliveryAttempt[]
 
@@ -1354,18 +1384,23 @@ model NotificationDelivery {
 
   @@unique([notificationId, channel])
   @@index([notificationId])
+  @@index([channel, status])
+  @@index([status])
   @@index([channel, status, nextAttemptAt])
   @@index([status, nextAttemptAt])
 }
 
 model NotificationDeliveryAttempt {
   id String @id @default(cuid())
+
   deliveryId String
   delivery NotificationDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
   attemptNumber Int
   status NotificationDeliveryStatus
   providerMessageId String?
   error String?
+
   createdAt DateTime @default(now())
 
   @@unique([deliveryId, attemptNumber])
@@ -1374,14 +1409,17 @@ model NotificationDeliveryAttempt {
 
 model PushSubscription {
   id String @id @default(cuid())
+
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   endpoint String @unique
   p256dh String
   auth String
   expirationTime DateTime?
   userAgent String?
   lastUsedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1631,6 +1669,10 @@ model Order {
 
   deliveryArea String
 
+  deliveryLga String?
+
+  deliveryState String?
+
   deliveryLandmark String?
 
   deliveryNotes String?
@@ -1704,6 +1746,10 @@ model SellerOrder {
 
   acceptedAt DateTime?
 
+  processingStartedAt DateTime?
+
+  readyForDispatchAt DateTime?
+
   rejectedAt DateTime?
 
   dispatchedAt DateTime?
@@ -1757,6 +1803,7 @@ model OrderItem {
 
   inventoryReserved Boolean @default(false)
 
+  // A delivered order item can receive at most one verified-purchase review.
   productReview ProductReview?
 
   createdAt DateTime @default(now())
@@ -1846,6 +1893,8 @@ model DeliveryQuote {
   deliveryPhone     String
   deliveryAddress   String
   deliveryArea      String
+  deliveryLga       String?
+  deliveryState     String?
   deliveryLandmark  String?
   deliveryNotes     String?
 
@@ -2165,20 +2214,18 @@ model ShipbubbleAddress {
 model ProductReview {
   id String @id @default(cuid())
 
-  // Snapshot fields and optional product reference preserve review history
-  // when a listing is subsequently removed.
+  // Product may later be removed; productName preserves the review snapshot.
   productId String?
   product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
   productName String
 
-  // Each review is tied to one actual purchased item.
+  // A verified review is linked to one delivered order item.
   orderItemId String? @unique
   orderItem OrderItem? @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
 
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  // Seller identity is captured at purchase time for historical ownership checks.
   sellerId String?
   seller User? @relation("ProductReviewSeller", fields: [sellerId], references: [id], onDelete: SetNull)
 
@@ -2187,9 +2234,9 @@ model ProductReview {
   status ProductReviewStatus @default(PUBLISHED)
 
   sellerResponse String?
-  sellerResponseById String?
-  sellerResponseBy User? @relation("ProductReviewResponder", fields: [sellerResponseById], references: [id], onDelete: SetNull)
   sellerRespondedAt DateTime?
+  sellerResponseById String?
+  sellerResponseBy User? @relation("ProductReviewSellerResponseBy", fields: [sellerResponseById], references: [id], onDelete: SetNull)
 
   reports ProductReviewReport[]
   moderationLogs ProductReviewModerationLog[]
@@ -2197,22 +2244,27 @@ model ProductReview {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([productId, createdAt])
+  @@index([userId, createdAt])
   @@index([productId, status, createdAt])
   @@index([sellerId, status, createdAt])
-  @@index([userId, createdAt])
 }
 
 model ProductReviewReport {
   id String @id @default(cuid())
+
   reviewId String
   review ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
   reporterId String
-  reporter User @relation("ProductReviewReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  reporter User @relation("ProductReviewReportReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+
   reason String
   details String?
   status ProductReviewReportStatus @default(OPEN)
   reviewedAt DateTime?
   reviewedById String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -2223,14 +2275,18 @@ model ProductReviewReport {
 
 model ProductReviewModerationLog {
   id String @id @default(cuid())
+
   reviewId String
   review ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
   moderatorId String
-  moderator User @relation("ProductReviewModerator", fields: [moderatorId], references: [id], onDelete: Restrict)
+  moderator User @relation("ProductReviewModerationModerator", fields: [moderatorId], references: [id], onDelete: Restrict)
+
   action String
   reason String?
   previousStatus ProductReviewStatus?
   newStatus ProductReviewStatus
+
   createdAt DateTime @default(now())
 
   @@index([reviewId, createdAt])

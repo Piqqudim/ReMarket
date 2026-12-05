@@ -78,17 +78,35 @@ async function getSellerBusiness(ownerId: string) {
 
 function buildPickupAddress(location: NonNullable<Awaited<ReturnType<typeof getSellerBusiness>>>["location"]): string {
   if (!location) return "";
-  const savedAddress = location.address?.trim() ?? "";
-  const address = savedAddress || [
+
+  // The saved free-text address may already contain the street, area, LGA or
+  // state. Split into comma-delimited components and deduplicate them so the
+  // Shipbubble validation string retains all structured location information
+  // without repeating the same component twice.
+  const candidates = [
+    location.address,
     location.street,
     location.area,
     location.lga,
     location.state,
-  ].filter((part): part is string => Boolean(part?.trim())).join(", ");
-  const withNigeria = address.toLowerCase().includes("nigeria")
-    ? address
-    : `${address}, Nigeria`;
-  return withNigeria.trim();
+    "Nigeria",
+  ];
+  const seen = new Set<string>();
+  const parts: string[] = [];
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    for (const component of candidate.split(",")) {
+      const cleaned = component.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parts.push(cleaned);
+    }
+  }
+
+  return parts.join(", ");
 }
 
 export async function GET() {

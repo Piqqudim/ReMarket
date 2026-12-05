@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 
 import SiteHeader from "@/components/layout/SiteHeader";
+import AreaAutocomplete, { type AreaSelection } from "@/components/filters/AreaAutocomplete";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 
 /* =========================================================
@@ -78,6 +79,8 @@ type DeliveryForm = {
   deliveryPhone: string;
   deliveryAddress: string;
   deliveryArea: string;
+  deliveryLga: string;
+  deliveryState: string;
   deliveryLandmark: string;
   deliveryNotes: string;
 };
@@ -148,6 +151,8 @@ const initialDeliveryForm: DeliveryForm = {
   deliveryPhone: "",
   deliveryAddress: "",
   deliveryArea: "",
+  deliveryLga: "",
+  deliveryState: "",
   deliveryLandmark: "",
   deliveryNotes: "",
 };
@@ -230,6 +235,8 @@ function createCheckoutFingerprint(
     deliveryPhone: form.deliveryPhone.trim(),
     deliveryAddress: form.deliveryAddress.trim(),
     deliveryArea: form.deliveryArea.trim(),
+    deliveryLga: form.deliveryLga.trim(),
+    deliveryState: form.deliveryState.trim(),
     deliveryLandmark: form.deliveryLandmark.trim(),
     deliveryNotes: form.deliveryNotes.trim(),
   });
@@ -670,6 +677,14 @@ export default function CheckoutPage() {
       setQuoteError("Enter a valid delivery phone number.");
       return false;
     }
+    if (form.deliveryLga.trim().length < 2) {
+      setQuoteError("Enter the delivery Local Government Area (LGA).");
+      return false;
+    }
+    if (form.deliveryState.trim().length < 2) {
+      setQuoteError("Enter the delivery state.");
+      return false;
+    }
     return true;
   }
 
@@ -695,6 +710,8 @@ export default function CheckoutPage() {
           deliveryPhone: form.deliveryPhone.trim(),
           deliveryAddress: form.deliveryAddress.trim(),
           deliveryArea: form.deliveryArea.trim(),
+          deliveryLga: form.deliveryLga.trim(),
+          deliveryState: form.deliveryState.trim(),
           deliveryLandmark: form.deliveryLandmark.trim() || null,
           deliveryNotes: form.deliveryNotes.trim() || null,
         }),
@@ -820,6 +837,8 @@ export default function CheckoutPage() {
           deliveryPhone: form.deliveryPhone.trim(),
           deliveryAddress: form.deliveryAddress.trim(),
           deliveryArea: form.deliveryArea.trim(),
+          deliveryLga: form.deliveryLga.trim(),
+          deliveryState: form.deliveryState.trim(),
           deliveryLandmark: form.deliveryLandmark.trim() || null,
           deliveryNotes: form.deliveryNotes.trim() || null,
           deliveryQuoteId: quote.id,
@@ -1011,7 +1030,45 @@ export default function CheckoutPage() {
                     </div>
                     <div>
                       <label htmlFor="deliveryArea" className="rm-field-label">Area / neighbourhood <span className="text-[var(--rm-coral)]">*</span></label>
-                      <input id="deliveryArea" name="deliveryArea" value={form.deliveryArea} onChange={(event) => updateField("deliveryArea", event.target.value)} placeholder="e.g. Ogba, Ikeja" autoComplete="address-level2" minLength={2} maxLength={100} required className="rm-input" />
+                      <AreaAutocomplete
+                        id="deliveryArea"
+                        value={form.deliveryArea}
+                        onChange={(value) => {
+                          setForm((current) => ({ ...current, deliveryArea: value, deliveryLga: "", deliveryState: "" }));
+                          setQuote(null);
+                          setQuoteCartFingerprint(null);
+                          setSelectedRateKeys({});
+                          setConfirmedQuoteId(null);
+                          setQuoteError("");
+                          setSubmitError("");
+                          idempotencyKeyRef.current = null;
+                        }}
+                        onSelect={(selected: AreaSelection) => {
+                          setForm((current) => ({
+                            ...current,
+                            deliveryArea: selected.area,
+                            deliveryLga: selected.lga,
+                            deliveryState: selected.state,
+                          }));
+                          setQuote(null);
+                          setQuoteCartFingerprint(null);
+                          setSelectedRateKeys({});
+                          setConfirmedQuoteId(null);
+                          setQuoteError("");
+                          setSubmitError("");
+                          idempotencyKeyRef.current = null;
+                        }}
+                        placeholder="Search an area or neighbourhood"
+                      />
+                      <p className="mt-1.5 text-[10px] leading-4 text-[var(--rm-muted)]">Choose a suggestion to fill the LGA and state, or enter those details manually below.</p>
+                    </div>
+                    <div>
+                      <label htmlFor="deliveryLga" className="rm-field-label">Local government area (LGA) <span className="text-[var(--rm-coral)]">*</span></label>
+                      <input id="deliveryLga" name="deliveryLga" value={form.deliveryLga} onChange={(event) => updateField("deliveryLga", event.target.value)} placeholder="e.g. Ikeja" autoComplete="address-level3" minLength={2} maxLength={100} required className="rm-input" />
+                    </div>
+                    <div>
+                      <label htmlFor="deliveryState" className="rm-field-label">State <span className="text-[var(--rm-coral)]">*</span></label>
+                      <input id="deliveryState" name="deliveryState" value={form.deliveryState} onChange={(event) => updateField("deliveryState", event.target.value)} placeholder="e.g. Lagos" autoComplete="address-level1" minLength={2} maxLength={100} required className="rm-input" />
                     </div>
                     <div>
                       <label htmlFor="deliveryLandmark" className="rm-field-label">Nearby landmark <span className="font-normal text-[var(--rm-muted)]">(optional)</span></label>

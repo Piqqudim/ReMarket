@@ -47,6 +47,8 @@ type DeliveryDetails = {
   deliveryPhone: string;
   deliveryAddress: string;
   deliveryArea: string;
+  deliveryLga: string;
+  deliveryState: string;
   deliveryLandmark: string | null;
   deliveryNotes: string | null;
 };
@@ -159,6 +161,8 @@ const existingCheckoutSelect = {
   deliveryPhone: true,
   deliveryAddress: true,
   deliveryArea: true,
+  deliveryLga: true,
+  deliveryState: true,
   deliveryLandmark: true,
   deliveryNotes: true,
   deliveryQuote: { select: { id: true } },
@@ -262,6 +266,8 @@ function validateDeliveryDetails(
   const deliveryPhone = cleanText(body.deliveryPhone);
   const deliveryAddress = cleanText(body.deliveryAddress);
   const deliveryArea = cleanText(body.deliveryArea);
+  const deliveryLga = cleanText(body.deliveryLga);
+  const deliveryState = cleanText(body.deliveryState);
   const deliveryLandmark = cleanText(body.deliveryLandmark) || null;
   const deliveryNotes = cleanText(body.deliveryNotes) || null;
 
@@ -280,6 +286,12 @@ function validateDeliveryDetails(
   if (deliveryArea.length < 2 || deliveryArea.length > MAX_AREA_LENGTH) {
     return { valid: false, error: "Enter a valid delivery area or neighbourhood." };
   }
+  if (deliveryLga.length < 2 || deliveryLga.length > MAX_AREA_LENGTH) {
+    return { valid: false, error: "Enter a valid delivery Local Government Area (LGA)." };
+  }
+  if (deliveryState.length < 2 || deliveryState.length > MAX_AREA_LENGTH) {
+    return { valid: false, error: "Enter a valid delivery state." };
+  }
   if (deliveryLandmark && deliveryLandmark.length > MAX_LANDMARK_LENGTH) {
     return { valid: false, error: "Delivery landmark is too long." };
   }
@@ -294,6 +306,8 @@ function validateDeliveryDetails(
       deliveryPhone,
       deliveryAddress,
       deliveryArea,
+      deliveryLga,
+      deliveryState,
       deliveryLandmark,
       deliveryNotes,
     },
@@ -358,6 +372,8 @@ async function createCheckout(
             existingOrder.deliveryPhone !== delivery.deliveryPhone ||
             existingOrder.deliveryAddress !== delivery.deliveryAddress ||
             existingOrder.deliveryArea !== delivery.deliveryArea ||
+            existingOrder.deliveryLga !== delivery.deliveryLga ||
+            existingOrder.deliveryState !== delivery.deliveryState ||
             existingOrder.deliveryLandmark !== delivery.deliveryLandmark ||
             existingOrder.deliveryNotes !== delivery.deliveryNotes
           ) {
@@ -546,6 +562,8 @@ async function createCheckout(
           quote.deliveryPhone === delivery.deliveryPhone &&
           quote.deliveryAddress === delivery.deliveryAddress &&
           quote.deliveryArea === delivery.deliveryArea &&
+          quote.deliveryLga === delivery.deliveryLga &&
+          quote.deliveryState === delivery.deliveryState &&
           quote.deliveryLandmark === delivery.deliveryLandmark &&
           quote.deliveryNotes === delivery.deliveryNotes &&
           quote.deliveryEmail.toLowerCase() === buyerEmail.toLowerCase();
@@ -678,6 +696,8 @@ async function createCheckout(
             deliveryPhone: delivery.deliveryPhone,
             deliveryAddress: delivery.deliveryAddress,
             deliveryArea: delivery.deliveryArea,
+            deliveryLga: delivery.deliveryLga,
+            deliveryState: delivery.deliveryState,
             deliveryLandmark: delivery.deliveryLandmark,
             deliveryNotes: delivery.deliveryNotes,
           },
@@ -791,6 +811,8 @@ async function createCheckout(
             existingOrder.deliveryPhone !== delivery.deliveryPhone ||
             existingOrder.deliveryAddress !== delivery.deliveryAddress ||
             existingOrder.deliveryArea !== delivery.deliveryArea ||
+            existingOrder.deliveryLga !== delivery.deliveryLga ||
+            existingOrder.deliveryState !== delivery.deliveryState ||
             existingOrder.deliveryLandmark !== delivery.deliveryLandmark ||
             existingOrder.deliveryNotes !== delivery.deliveryNotes
           ) {

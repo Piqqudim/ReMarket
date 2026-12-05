@@ -331,6 +331,12 @@ async function updateSellerOrderStatus(input: {
             ...(input.requestedStatus === SellerOrderStatus.ACCEPTED
               ? { acceptedAt: now }
               : {}),
+            ...(input.requestedStatus === SellerOrderStatus.PROCESSING
+              ? { processingStartedAt: now }
+              : {}),
+            ...(input.requestedStatus === SellerOrderStatus.READY_FOR_DISPATCH
+              ? { readyForDispatchAt: now }
+              : {}),
           };
 
           const updated = await tx.sellerOrder.updateMany({

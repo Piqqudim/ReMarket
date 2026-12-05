@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { getPasswordPolicyError, getPasswordRequirements } from "@/lib/password-policy";
 import {
   ArrowLeft,
   ArrowRight,
@@ -71,8 +72,9 @@ export default function BuyerSignup() {
       return;
     }
 
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    const passwordError = getPasswordPolicyError(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 
@@ -115,8 +117,8 @@ export default function BuyerSignup() {
         return;
       }
 
-      // Keep the existing sign-in flow after account creation.
-      router.push("/buyer/login");
+      // New accounts must verify their address before signing in.
+      router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}&role=BUYER`);
     } catch (signupError) {
       console.error("Buyer signup error:", signupError);
       setError("Something went wrong. Please try again.");
@@ -223,6 +225,9 @@ export default function BuyerSignup() {
                       className="rm-input h-12 pl-11 pr-3 disabled:cursor-not-allowed disabled:bg-[var(--rm-surface-muted)]"
                     />
                   </div>
+                  <p className="mt-1.5 text-[11px] leading-5 text-[var(--rm-muted)]">
+                    Use an existing email address that you can access. It must already exist because we send a verification link to it.
+                  </p>
                 </div>
 
                 <div>
@@ -245,7 +250,7 @@ export default function BuyerSignup() {
                         clearError();
                       }}
                       autoComplete="new-password"
-                      minLength={8}
+                      minLength={12}
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
@@ -266,9 +271,13 @@ export default function BuyerSignup() {
                       )}
                     </button>
                   </div>
-                  <p className="mt-1.5 text-xs text-[var(--rm-muted)]">
-                    Use at least 8 characters.
-                  </p>
+                  <ul className="mt-2 grid gap-1 text-[11px] sm:grid-cols-2" aria-label="Password requirements">
+                    {getPasswordRequirements(password).map((requirement) => (
+                      <li key={requirement.id} className={requirement.met ? "text-[var(--rm-green)]" : "text-[var(--rm-muted)]"}>
+                        <span aria-hidden="true">{requirement.met ? "✓" : "•"}</span> {requirement.label}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
 
                 <div>
@@ -291,6 +300,7 @@ export default function BuyerSignup() {
                         clearError();
                       }}
                       autoComplete="new-password"
+                      minLength={12}
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}

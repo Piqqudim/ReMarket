@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -81,7 +81,10 @@ type SellerOrderView = {
   sellerOrderCode: string;
   status: string;
   subtotal: number;
+  createdAt: string;
   acceptedAt: string | null;
+  processingStartedAt: string | null;
+  readyForDispatchAt: string | null;
   rejectedAt: string | null;
   dispatchedAt: string | null;
   deliveredAt: string | null;
@@ -116,6 +119,8 @@ type OrderDetail = {
   deliveryPhone: string;
   deliveryAddress: string;
   deliveryArea: string;
+  deliveryLga: string | null;
+  deliveryState: string | null;
   deliveryLandmark: string | null;
   deliveryNotes: string | null;
   createdAt: string;
@@ -360,7 +365,10 @@ function parseSellerOrders(value: unknown): SellerOrderView[] {
       sellerOrderCode: item.sellerOrderCode,
       status: item.status,
       subtotal,
+      createdAt: typeof item.createdAt === "string" && isValidDateString(item.createdAt) ? item.createdAt : "",
       acceptedAt: nullableString(item.acceptedAt),
+      processingStartedAt: nullableString(item.processingStartedAt),
+      readyForDispatchAt: nullableString(item.readyForDispatchAt),
       rejectedAt: nullableString(item.rejectedAt),
       dispatchedAt: nullableString(item.dispatchedAt),
       deliveredAt: nullableString(item.deliveredAt),
@@ -429,6 +437,8 @@ function parseOrderDetail(value: unknown): OrderDetail | null {
     deliveryPhone: raw.deliveryPhone,
     deliveryAddress: raw.deliveryAddress,
     deliveryArea: raw.deliveryArea,
+    deliveryLga: nullableString(raw.deliveryLga),
+    deliveryState: nullableString(raw.deliveryState),
     deliveryLandmark: nullableString(raw.deliveryLandmark),
     deliveryNotes: nullableString(raw.deliveryNotes),
     createdAt: raw.createdAt,
@@ -486,6 +496,19 @@ function ShipmentCard({ shipment }: { shipment: ShipmentView }) {
   const waybillUrl = getSafeExternalUrl(shipment.waybillUrl);
   const failed = ["FAILED", "DELIVERY_FAILED"].includes(shipment.status);
   const trackingEvents = shipment.trackingEvents;
+  const timelineEvents = [...trackingEvents];
+  const hasTimelineStatus = (...statuses: string[]) =>
+    timelineEvents.some((event) => statuses.includes(event.status));
+  const addMilestone = (id: string, status: string, statusLabel: string, occurredAt: string | null) => {
+    if (!occurredAt || hasTimelineStatus(status)) return;
+    timelineEvents.push({ id, status, statusLabel, message: null, location: null, occurredAt, createdAt: occurredAt });
+  };
+  addMilestone("milestone-booked", "BOOKED", "Courier booking confirmed", shipment.bookedAt);
+  addMilestone("milestone-pickup", "PICKED_UP", "Parcel picked up", shipment.pickedUpAt);
+  addMilestone("milestone-transit", "IN_TRANSIT", "Parcel in transit", shipment.inTransitAt);
+  addMilestone("milestone-delivered", "DELIVERED", "Delivery completed", shipment.deliveredAt);
+  addMilestone("milestone-cancelled", "CANCELLED", "Shipment cancelled", shipment.cancelledAt);
+  timelineEvents.sort((a, b) => new Date(a.occurredAt ?? a.createdAt).getTime() - new Date(b.occurredAt ?? b.createdAt).getTime());
 
   return (
     <section className="mt-3 rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-3.5 sm:p-4">
@@ -561,15 +584,15 @@ function ShipmentCard({ shipment }: { shipment: ShipmentView }) {
 
       <div className="mt-4 border-t border-[var(--rm-border)] pt-4">
         <h4 className="text-[10px] font-bold uppercase tracking-wide text-[var(--rm-muted)]">Tracking updates</h4>
-        {trackingEvents.length > 0 ? (
+        {timelineEvents.length > 0 ? (
           <ol className="mt-3 space-y-3">
-            {trackingEvents.map((event, index) => (
+            {timelineEvents.map((event, index) => (
               <li key={event.id} className="flex items-start gap-3">
                 <div className="flex flex-col items-center">
-                  <span className={`mt-0.5 flex h-6 w-6 items-center justify-center rounded-full ${index === trackingEvents.length - 1 ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]"}`}>
-                    {index === trackingEvents.length - 1 ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
+                  <span className={`mt-0.5 flex h-6 w-6 items-center justify-center rounded-full ${index === timelineEvents.length - 1 ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]"}`}>
+                    {index === timelineEvents.length - 1 ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
                   </span>
-                  {index !== trackingEvents.length - 1 && <span className="mt-1 h-5 w-px bg-[var(--rm-border)]" />}
+                  {index !== timelineEvents.length - 1 && <span className="mt-1 h-5 w-px bg-[var(--rm-border)]" />}
                 </div>
                 <div className="min-w-0 flex-1 pb-1">
                   <p className="text-xs font-bold text-[var(--rm-text)]">{event.statusLabel}</p>
@@ -581,7 +604,7 @@ function ShipmentCard({ shipment }: { shipment: ShipmentView }) {
             ))}
           </ol>
         ) : (
-          <p className="mt-2 text-xs leading-5 text-[var(--rm-muted)]">No courier scans have been received yet. The latest shipment status is shown above.</p>
+          <p className="mt-2 text-xs leading-5 text-[var(--rm-muted)]">No courier scans or recorded shipment milestones are available yet. The latest shipment status is shown above.</p>
         )}
       </div>
     </section>
@@ -601,6 +624,15 @@ function SellerOrderCard({
   const cancelled = sellerOrder.status === "CANCELLED";
   const terminated = rejected || cancelled;
   const progressIndex = getProgressIndex(sellerOrder.status);
+  const fulfilmentTimestamps: Record<string, string | null> = {
+    PENDING_ACCEPTANCE: sellerOrder.createdAt || null,
+    ACCEPTED: sellerOrder.acceptedAt,
+    PROCESSING: sellerOrder.processingStartedAt,
+    READY_FOR_DISPATCH: sellerOrder.readyForDispatchAt,
+    DISPATCHED: sellerOrder.dispatchedAt,
+    DELIVERED: sellerOrder.deliveredAt,
+    COMPLETED: sellerOrder.completedAt,
+  };
 
   return (
     <section className="rm-panel overflow-hidden">
@@ -642,7 +674,10 @@ function SellerOrderCard({
                     <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${done ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "border border-[var(--rm-border)] bg-white text-[var(--rm-subtle)]"}`}>
                       {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <span className="text-[9px] font-bold">{index + 1}</span>}
                     </span>
-                    <span className={`min-w-0 text-xs ${current ? "font-bold text-[var(--rm-coral-dark)]" : done ? "font-semibold text-[var(--rm-text)]" : "text-[var(--rm-muted)]"}`}>{step.label}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-xs ${current ? "font-bold text-[var(--rm-coral-dark)]" : done ? "font-semibold text-[var(--rm-text)]" : "text-[var(--rm-muted)]"}`}>{step.label}</p>
+                      {fulfilmentTimestamps[step.status] && <p className="mt-1 text-[10px] text-[var(--rm-subtle)]">Recorded: {formatDateTime(fulfilmentTimestamps[step.status])}</p>}
+                    </div>
                     {current && <span className="ml-auto shrink-0 text-[9px] font-bold text-[var(--rm-coral-dark)]">NOW</span>}
                   </div>
                 );
@@ -730,6 +765,7 @@ function OrderDetailContent({ orderId }: { orderId: string }) {
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackingRefreshing, setTrackingRefreshing] = useState(false);
   const [trackingError, setTrackingError] = useState("");
+  const trackingRequestInFlightRef = useRef(false);
   const [confirmingSellerOrderId, setConfirmingSellerOrderId] = useState<string | null>(null);
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [deliveryMessage, setDeliveryMessage] = useState("");
@@ -754,6 +790,8 @@ function OrderDetailContent({ orderId }: { orderId: string }) {
     signal?: AbortSignal,
     mode: "initial" | "refresh" = "refresh",
   ) => {
+    if (trackingRequestInFlightRef.current) return;
+    trackingRequestInFlightRef.current = true;
     if (mode === "initial") setTrackingLoading(true);
     else setTrackingRefreshing(true);
     setTrackingError("");
@@ -799,6 +837,7 @@ function OrderDetailContent({ orderId }: { orderId: string }) {
           : "Unable to load delivery tracking information.");
       }
     } finally {
+      trackingRequestInFlightRef.current = false;
       if (!signal?.aborted) {
         setTrackingLoading(false);
         setTrackingRefreshing(false);
@@ -853,6 +892,30 @@ function OrderDetailContent({ orderId }: { orderId: string }) {
     void loadOrder();
     return () => controller.abort();
   }, [orderId, retrieveTracking, router]);
+
+  // Shipment events are delivered asynchronously by the courier. Refresh the
+  // buyer timeline while the page is visible and immediately when they return.
+  useEffect(() => {
+    if (!order?.id) return;
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState !== "visible" || trackingRequestInFlightRef.current) return;
+      void retrieveTracking(order.id, undefined, "refresh");
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refreshIfVisible();
+    };
+
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const interval = window.setInterval(refreshIfVisible, 30_000);
+
+    return () => {
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(interval);
+    };
+  }, [order?.id, retrieveTracking]);
 
   async function refreshTracking() {
     if (!order || trackingRefreshing || trackingLoading) return;
@@ -1087,6 +1150,8 @@ function OrderDetailContent({ orderId }: { orderId: string }) {
                   <div><p className="rm-field-label">Phone number</p><p className="text-sm font-semibold text-[var(--rm-ink)]">{order.deliveryPhone}</p></div>
                   <div><p className="rm-field-label">Delivery address</p><p className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--rm-text)]">{order.deliveryAddress}</p></div>
                   <div><p className="rm-field-label">Area / neighbourhood</p><p className="text-sm font-semibold text-[var(--rm-ink)]">{order.deliveryArea}</p></div>
+                  {order.deliveryLga && <div><p className="rm-field-label">Local government area</p><p className="text-sm font-semibold text-[var(--rm-ink)]">{order.deliveryLga}</p></div>}
+                  {order.deliveryState && <div><p className="rm-field-label">State</p><p className="text-sm font-semibold text-[var(--rm-ink)]">{order.deliveryState}</p></div>}
                   {order.deliveryLandmark && <div><p className="rm-field-label">Landmark</p><p className="text-sm text-[var(--rm-text)]">{order.deliveryLandmark}</p></div>}
                   {order.deliveryNotes && <div className="sm:col-span-2"><p className="rm-field-label">Delivery instructions</p><p className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--rm-text)]">{order.deliveryNotes}</p></div>}
                 </div>

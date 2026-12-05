@@ -1,6 +1,6 @@
 import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
-import bcrypt from "bcryptjs";
+import { hashUserPassword, isVersionedPasswordHash, verifyUserPassword } from "./password-hashing";
 
 import { prisma } from "./prisma";
 
@@ -12,6 +12,7 @@ type AuthToken = {
   id?: unknown;
   role?: unknown;
   authError?: AuthError;
+  passwordChangedAt?: number;
   sub?: string;
   name?: string | null;
   email?: string | null;
@@ -39,6 +40,7 @@ function clearTokenIdentity(token: AuthToken, reason: AuthError) {
   delete token.name;
   delete token.email;
   delete token.picture;
+  delete token.passwordChangedAt;
   token.authError = reason;
 }
 
@@ -80,17 +82,39 @@ export const authOptions: NextAuthOptions = {
             name: true,
             role: true,
             accountStatus: true,
+            emailVerifiedAt: true,
+            passwordChangedAt: true,
           },
         });
 
         if (!user || !isAuthRole(user.role)) return null;
 
-        const passwordValid = await bcrypt.compare(
+        const passwordValid = await verifyUserPassword(
           credentials.password,
           user.password,
         );
 
         if (!passwordValid) return null;
+
+        // Upgrade an existing legacy bcrypt hash after successful login. The
+        // conditional update avoids overwriting a concurrent password change.
+        if (!isVersionedPasswordHash(user.password)) {
+          try {
+            const upgradedHash = await hashUserPassword(credentials.password);
+            await prisma.user.updateMany({
+              where: { id: user.id, password: user.password },
+              data: { password: upgradedHash },
+            });
+          } catch (upgradeError) {
+            console.error("LEGACY_PASSWORD_HASH_UPGRADE_ERROR:", upgradeError);
+          }
+        }
+
+        // New buyer/seller accounts must verify their email before login.
+        // Existing accounts are backfilled as verified by the additive SQL migration.
+        if ((user.role === "BUYER" || user.role === "SELLER") && !user.emailVerifiedAt) {
+          return null;
+        }
 
         // Suspended buyer and seller accounts cannot start new sessions.
         // Keep the project's existing admin-account policy unchanged.
@@ -106,6 +130,7 @@ export const authOptions: NextAuthOptions = {
           email: user.email,
           name: user.name ?? undefined,
           role: user.role,
+          passwordChangedAt: user.passwordChangedAt?.getTime() ?? 0,
         };
       },
     }),
@@ -120,6 +145,7 @@ export const authOptions: NextAuthOptions = {
         const authenticatedUser = user as typeof user & {
           id?: unknown;
           role?: unknown;
+          passwordChangedAt?: unknown;
         };
 
         if (
@@ -134,6 +160,11 @@ export const authOptions: NextAuthOptions = {
         authToken.id = authenticatedUser.id;
         authToken.role = authenticatedUser.role;
         authToken.sub = authenticatedUser.id;
+        authToken.passwordChangedAt =
+          typeof authenticatedUser.passwordChangedAt === "number" &&
+          Number.isFinite(authenticatedUser.passwordChangedAt)
+            ? authenticatedUser.passwordChangedAt
+            : 0;
         delete authToken.authError;
       }
 
@@ -149,13 +180,26 @@ export const authOptions: NextAuthOptions = {
           select: {
             role: true,
             accountStatus: true,
+            passwordChangedAt: true,
+            emailVerifiedAt: true,
           },
         });
+
+        const passwordChangedAtAtLogin =
+          typeof authToken.passwordChangedAt === "number" &&
+          Number.isFinite(authToken.passwordChangedAt)
+            ? authToken.passwordChangedAt
+            : 0;
+        const currentPasswordChangedAt = account?.passwordChangedAt?.getTime() ?? 0;
+        const passwordWasChangedAfterLogin =
+          currentPasswordChangedAt !== passwordChangedAtAtLogin;
 
         if (
           !account ||
           account.role !== role ||
-          account.accountStatus !== "ACTIVE"
+          account.accountStatus !== "ACTIVE" ||
+          !account.emailVerifiedAt ||
+          passwordWasChangedAfterLogin
         ) {
           clearTokenIdentity(
             authToken,

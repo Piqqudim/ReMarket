@@ -16,12 +16,14 @@ import {
   ChevronDown,
   Loader2,
   LogOut,
+  LockKeyhole,
   MapPin,
   Search,
   ShoppingBag,
   ShoppingCart,
   Store,
   UserCircle,
+  Wallet,
 } from "lucide-react";
 
 import NotificationBell from "@/components/NotificationBell";
@@ -452,6 +454,10 @@ export default function SiteHeader(_props: SiteHeaderProps) {
                 <UserCircle className="h-4 w-4 text-muted" aria-hidden="true" />
                 Seller profile
               </Link>
+              <Link href="/seller/payout-settings" onClick={closeAccountMenu} className="flex items-center gap-3 px-4 py-3 text-sm text-ink transition hover:bg-page hover:text-coral-dark">
+                <Wallet className="h-4 w-4 text-muted" aria-hidden="true" />
+                Payments & payouts
+              </Link>
             </>
           ) : (
             <Link href="/profile" onClick={closeAccountMenu} className="flex items-center gap-3 px-4 py-3 text-sm font-semibold text-ink transition hover:bg-page hover:text-coral-dark">
@@ -460,6 +466,13 @@ export default function SiteHeader(_props: SiteHeaderProps) {
             </Link>
           )}
 
+
+          {account.role !== "ADMIN" && (
+            <Link href="/settings/security" onClick={closeAccountMenu} className="flex items-center gap-3 px-4 py-3 text-sm text-ink transition hover:bg-page hover:text-coral-dark">
+              <LockKeyhole className="h-4 w-4 text-muted" aria-hidden="true" />
+              Password & security
+            </Link>
+          )}
 
           {account.role === "BUYER" && (
             <div className="border-t border-border p-3">

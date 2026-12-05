@@ -599,6 +599,8 @@ export async function GET(
         deliveryPhone: true,
         deliveryAddress: true,
         deliveryArea: true,
+        deliveryLga: true,
+        deliveryState: true,
         deliveryLandmark: true,
         deliveryNotes: true,
 
@@ -626,8 +628,11 @@ export async function GET(
             sellerOrderCode: true,
             status: true,
             subtotal: true,
+            createdAt: true,
 
             acceptedAt: true,
+            processingStartedAt: true,
+            readyForDispatchAt: true,
             rejectedAt: true,
             dispatchedAt: true,
             deliveredAt: true,

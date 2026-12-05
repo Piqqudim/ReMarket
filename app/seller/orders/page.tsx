@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { signOut } from "@/lib/client-auth";
 import { useRouter } from "next/navigation";
@@ -28,6 +28,7 @@ import {
   Store,
   Truck,
   UserRound,
+  Wallet,
   X,
 } from "lucide-react";
 
@@ -52,6 +53,16 @@ type SellerOrderItem = {
   lineTotal: number;
 };
 
+type SellerShipmentEvent = {
+  id: string;
+  status: string;
+  statusLabel: string;
+  message: string | null;
+  location: string | null;
+  occurredAt: string | null;
+  createdAt: string;
+};
+
 type SellerShipment = {
   id: string;
   status: string;
@@ -61,6 +72,11 @@ type SellerShipment = {
   waybillUrl: string | null;
   estimatedDelivery: string | null;
   failureReason: string | null;
+  bookedAt?: string | null;
+  pickedUpAt?: string | null;
+  inTransitAt?: string | null;
+  deliveredAt?: string | null;
+  trackingEvents: SellerShipmentEvent[];
 };
 
 type SellerOrder = {
@@ -70,6 +86,14 @@ type SellerOrder = {
   status: SellerOrderStatus;
   createdAt: string | null;
   updatedAt: string | null;
+  acceptedAt: string | null;
+  processingStartedAt: string | null;
+  readyForDispatchAt: string | null;
+  rejectedAt: string | null;
+  dispatchedAt: string | null;
+  deliveredAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
   buyerName: string;
   buyerPhone: string | null;
   buyerEmail: string | null;
@@ -77,6 +101,8 @@ type SellerOrder = {
   deliveryPhone: string | null;
   deliveryAddress: string | null;
   deliveryArea: string | null;
+  deliveryLga: string | null;
+  deliveryState: string | null;
   deliveryLandmark: string | null;
   deliveryNotes: string | null;
   items: SellerOrderItem[];
@@ -217,6 +243,26 @@ function parseShipment(raw: unknown): SellerShipment | null {
     waybillUrl: getNullableText(raw.waybillUrl),
     estimatedDelivery: getNullableText(raw.estimatedDelivery),
     failureReason: getNullableText(raw.failureReason),
+    bookedAt: getNullableText(raw.bookedAt),
+    pickedUpAt: getNullableText(raw.pickedUpAt),
+    inTransitAt: getNullableText(raw.inTransitAt),
+    deliveredAt: getNullableText(raw.deliveredAt),
+    trackingEvents: Array.isArray(raw.trackingEvents)
+      ? raw.trackingEvents.flatMap((event): SellerShipmentEvent[] => {
+          if (!isRecord(event) || typeof event.id !== "string") return [];
+          const createdAt = getNullableText(event.createdAt);
+          if (!createdAt) return [];
+          return [{
+            id: event.id,
+            status: getText(event.status, "UNKNOWN"),
+            statusLabel: getText(event.statusLabel, getText(event.status, "Shipment update").replace(/_/g, " ")),
+            message: getNullableText(event.message),
+            location: getNullableText(event.location),
+            occurredAt: getNullableText(event.occurredAt),
+            createdAt,
+          }];
+        })
+      : [],
   };
 }
 
@@ -252,6 +298,14 @@ function parseSellerOrder(raw: unknown): SellerOrder | null {
     status,
     createdAt: getNullableText(getFirstValue(raw.createdAt, parentOrder.createdAt)),
     updatedAt: getNullableText(raw.updatedAt),
+    acceptedAt: getNullableText(raw.acceptedAt),
+    processingStartedAt: getNullableText(raw.processingStartedAt),
+    readyForDispatchAt: getNullableText(raw.readyForDispatchAt),
+    rejectedAt: getNullableText(raw.rejectedAt),
+    dispatchedAt: getNullableText(raw.dispatchedAt),
+    deliveredAt: getNullableText(raw.deliveredAt),
+    completedAt: getNullableText(raw.completedAt),
+    cancelledAt: getNullableText(raw.cancelledAt),
     buyerName,
     buyerPhone: getNullableText(getFirstValue(buyer.phone, buyer.phoneNumber, raw.buyerPhone)),
     buyerEmail: getNullableText(getFirstValue(buyer.email, raw.buyerEmail)),
@@ -259,6 +313,8 @@ function parseSellerOrder(raw: unknown): SellerOrder | null {
     deliveryPhone: getNullableText(getFirstValue(parentOrder.deliveryPhone, raw.deliveryPhone)),
     deliveryAddress: getNullableText(getFirstValue(parentOrder.deliveryAddress, raw.deliveryAddress)),
     deliveryArea: getNullableText(getFirstValue(parentOrder.deliveryArea, raw.deliveryArea)),
+    deliveryLga: getNullableText(getFirstValue(parentOrder.deliveryLga, raw.deliveryLga)),
+    deliveryState: getNullableText(getFirstValue(parentOrder.deliveryState, raw.deliveryState)),
     deliveryLandmark: getNullableText(getFirstValue(parentOrder.deliveryLandmark, raw.deliveryLandmark)),
     deliveryNotes: getNullableText(getFirstValue(parentOrder.deliveryNotes, raw.deliveryNotes)),
     items,
@@ -353,6 +409,33 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
 }) {
   const nextAction = getNextAction(order.status);
   const latestShipment = order.shipments[0] ?? null;
+  const shipmentTimeline = (() => {
+    if (!latestShipment) return [] as SellerShipmentEvent[];
+    const events = [...latestShipment.trackingEvents];
+    const hasStatus = (status: string) => events.some((event) => event.status === status);
+    const addMilestone = (id: string, status: string, statusLabel: string, occurredAt: string | null | undefined) => {
+      if (!occurredAt || hasStatus(status)) return;
+      events.push({ id, status, statusLabel, message: null, location: null, occurredAt, createdAt: occurredAt });
+    };
+    addMilestone("seller-shipment-booked", "BOOKED", "Courier booking confirmed", latestShipment.bookedAt);
+    addMilestone("seller-shipment-picked-up", "PICKED_UP", "Parcel picked up", latestShipment.pickedUpAt);
+    addMilestone("seller-shipment-in-transit", "IN_TRANSIT", "Parcel in transit", latestShipment.inTransitAt);
+    addMilestone("seller-shipment-delivered", "DELIVERED", "Delivery completed", latestShipment.deliveredAt);
+    events.sort((a, b) => new Date(a.occurredAt ?? a.createdAt).getTime() - new Date(b.occurredAt ?? b.createdAt).getTime());
+    return events;
+  })();
+  const orderTimeline = [
+    { id: "order-placed", label: "Order placed", at: order.createdAt },
+    { id: "seller-accepted", label: "Seller accepted order", at: order.acceptedAt },
+    { id: "preparing", label: "Order preparation started", at: order.processingStartedAt },
+    { id: "ready", label: "Order ready for dispatch", at: order.readyForDispatchAt },
+    { id: "dispatched", label: "Courier collected the parcel", at: order.dispatchedAt },
+    { id: "delivered", label: "Delivery recorded", at: order.deliveredAt },
+    { id: "completed", label: "Buyer confirmed delivery", at: order.completedAt },
+    { id: "rejected", label: "Order rejected", at: order.rejectedAt },
+    { id: "cancelled", label: "Order cancelled", at: order.cancelledAt },
+  ].filter((event): event is { id: string; label: string; at: string } => Boolean(event.at))
+    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
   const canBookShipment = order.status === "READY_FOR_DISPATCH" &&
     (latestShipment === null || latestShipment.status === "FAILED");
   const isUpdating = activeOrderId === order.id;
@@ -405,12 +488,34 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
             {order.deliveryPhone && <DetailRow icon={<Phone className="h-4 w-4" />} label="Delivery phone"><a href={`tel:${order.deliveryPhone}`} className="text-[var(--rm-coral-dark)] hover:underline">{order.deliveryPhone}</a></DetailRow>}
             {order.buyerPhone && order.buyerPhone !== order.deliveryPhone && <DetailRow icon={<Phone className="h-4 w-4" />} label="Buyer phone"><a href={`tel:${order.buyerPhone}`} className="text-[var(--rm-coral-dark)] hover:underline">{order.buyerPhone}</a></DetailRow>}
             {order.deliveryAddress && <DetailRow icon={<MapPin className="h-4 w-4" />} label="Delivery address">{order.deliveryAddress}</DetailRow>}
-            {order.deliveryArea && <DetailRow icon={<MapPin className="h-4 w-4" />} label="Area">{order.deliveryArea}</DetailRow>}
+            {order.deliveryArea && <DetailRow icon={<MapPin className="h-4 w-4" />} label="Area / neighbourhood">{order.deliveryArea}</DetailRow>}
+            {order.deliveryLga && <DetailRow icon={<MapPin className="h-4 w-4" />} label="Local government area">{order.deliveryLga}</DetailRow>}
+            {order.deliveryState && <DetailRow icon={<MapPin className="h-4 w-4" />} label="State">{order.deliveryState}</DetailRow>}
             {order.deliveryLandmark && <DetailRow icon={<MapPin className="h-4 w-4" />} label="Nearby landmark">{order.deliveryLandmark}</DetailRow>}
             {order.deliveryNotes && <div className="border-t border-[var(--rm-border)] pt-3"><p className="text-[11px] font-medium text-[var(--rm-muted)]">Delivery notes</p><p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--rm-text)]">{order.deliveryNotes}</p></div>}
           </div>
         </section>
       </div>
+
+      {orderTimeline.length > 0 && <section className="border-t border-[var(--rm-border)] bg-[var(--rm-surface-muted)]/40 px-4 py-4 sm:px-5" aria-label="Order activity timeline">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[10px] font-extrabold uppercase tracking-wide text-[var(--rm-muted)]">Order activity timeline</h4>
+          <span className="text-[10px] text-[var(--rm-muted)]">{orderTimeline.length} recorded milestones</span>
+        </div>
+        <ol className="mt-3 space-y-3">
+          {orderTimeline.map((event, index) => (
+            <li key={event.id} className="flex items-start gap-3">
+              <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${index === orderTimeline.length - 1 ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-white text-[var(--rm-muted)]"}`}>
+                {index === orderTimeline.length - 1 ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-[var(--rm-ink)]">{event.label}</p>
+                <p className="mt-1 text-[10px] text-[var(--rm-subtle)]">{formatDate(event.at)} · Africa/Lagos</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>}
 
       {latestShipment && <section className="border-t border-[var(--rm-border)] bg-white px-4 py-4 sm:px-5" aria-label="Courier shipment">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -424,6 +529,31 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
             {latestShipment.waybillUrl && <a href={latestShipment.waybillUrl} target="_blank" rel="noopener noreferrer" className={secondaryButtonClass}>View waybill</a>}
           </div>
         </div>
+      </section>}
+
+      {latestShipment && <section className="border-t border-[var(--rm-border)] bg-[var(--rm-surface-muted)]/40 px-4 py-4 sm:px-5" aria-label="Shipment tracking timeline">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[10px] font-extrabold uppercase tracking-wide text-[var(--rm-muted)]">Shipment timeline</h4>
+          {shipmentTimeline.length > 0 && <span className="text-[10px] text-[var(--rm-muted)]">{shipmentTimeline.length} recorded updates</span>}
+        </div>
+        {shipmentTimeline.length > 0 ? <ol className="mt-3 space-y-3">
+          {shipmentTimeline.map((event, index, events) => (
+            <li key={event.id} className="flex items-start gap-3">
+              <div className="flex flex-col items-center">
+                <span className={`mt-0.5 flex h-6 w-6 items-center justify-center rounded-full ${index === events.length - 1 ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-white text-[var(--rm-muted)]"}`}>
+                  {index === events.length - 1 ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
+                </span>
+                {index !== events.length - 1 && <span className="mt-1 h-5 w-px bg-[var(--rm-border)]" />}
+              </div>
+              <div className="min-w-0 flex-1 pb-1">
+                <p className="text-xs font-bold text-[var(--rm-ink)]">{event.statusLabel}</p>
+                {event.message && <p className="mt-0.5 break-words text-xs leading-5 text-[var(--rm-muted)]">{event.message}</p>}
+                {event.location && <p className="mt-1 text-[10px] text-[var(--rm-muted)]">{event.location}</p>}
+                <p className="mt-1 text-[10px] text-[var(--rm-subtle)]">{formatDate(event.occurredAt ?? event.createdAt)} · Africa/Lagos</p>
+              </div>
+            </li>
+          ))}
+        </ol> : <p className="mt-2 text-xs leading-5 text-[var(--rm-muted)]">No courier scan events or recorded shipment milestones are available yet. The latest shipment status is shown above.</p>}
       </section>}
 
       <div className="flex flex-col gap-3 border-t border-[var(--rm-border)] bg-[var(--rm-surface-muted)]/60 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
@@ -462,8 +592,11 @@ export default function SellerOrdersPage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const orderLoadInFlightRef = useRef(false);
 
   const loadOrders = useCallback(async ({ refresh = false, signal }: LoadOptions = {}) => {
+    if (orderLoadInFlightRef.current) return;
+    orderLoadInFlightRef.current = true;
     if (refresh) setRefreshing(true);
     else setLoading(true);
     setError("");
@@ -497,6 +630,7 @@ export default function SellerOrdersPage() {
       if (signal?.aborted) return;
       setError(loadError instanceof Error ? loadError.message : "Something went wrong while loading orders.");
     } finally {
+      orderLoadInFlightRef.current = false;
       if (!signal?.aborted) { setLoading(false); setRefreshing(false); }
     }
   }, [pagination.page, statusFilter, search, router]);
@@ -506,6 +640,29 @@ export default function SellerOrdersPage() {
     const delay = window.setTimeout(() => { void loadOrders({ signal: controller.signal }); }, search.trim() ? 300 : 0);
     return () => { window.clearTimeout(delay); controller.abort(); };
   }, [loadOrders, search]);
+
+  // Keep courier updates and seller order status fresh without requiring a
+  // manual refresh. Poll only while this browser tab is visible.
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible" && !orderLoadInFlightRef.current) {
+        void loadOrders({ refresh: true });
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refreshIfVisible();
+    };
+
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const interval = window.setInterval(refreshIfVisible, 30_000);
+
+    return () => {
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(interval);
+    };
+  }, [loadOrders]);
 
   const filteredOrders = orders;
   const pendingCount = statusCounts.PENDING_ACCEPTANCE ?? 0;
@@ -619,7 +776,7 @@ export default function SellerOrdersPage() {
                 <div className="grid gap-1 py-2">
                   <Link href="/account" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><UserRound className="h-4 w-4 text-[var(--rm-muted)]" />Account overview</Link>
                   <Link href="/saved" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><Bookmark className="h-4 w-4 text-[var(--rm-muted)]" />Saved items</Link>
-                  <Link href="/seller/profile" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><Store className="h-4 w-4 text-[var(--rm-muted)]" />Seller profile</Link>
+                  <Link href="/seller/profile" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><Store className="h-4 w-4 text-[var(--rm-muted)]" />Seller profile</Link><Link href="/seller/payout-settings" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><Wallet className="h-4 w-4 text-[var(--rm-muted)]" />Payments & payouts</Link><Link href="/settings/security" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><ShieldCheck className="h-4 w-4 text-[var(--rm-muted)]" />Password & security</Link>
                   
                   <Link href="/seller#products-section" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)]"><Package className="h-4 w-4 text-[var(--rm-muted)]" />Manage products</Link>
                   <Link href="/seller/orders" className="flex items-center gap-3 rounded-xl bg-[var(--rm-coral-soft)] px-3 py-2.5 text-xs font-bold text-[var(--rm-coral-dark)]"><ClipboardCheck className="h-4 w-4" />Manage orders</Link>
@@ -639,7 +796,7 @@ export default function SellerOrdersPage() {
             <Link onClick={() => setMobileNavOpen(false)} href="/seller#products-section" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Manage products</Link>
             <Link onClick={() => setMobileNavOpen(false)} href="/seller/orders" className="rounded-xl bg-[var(--rm-coral-soft)] px-4 py-3 text-sm font-bold text-[var(--rm-coral-dark)]">Manage orders</Link><Link onClick={() => setMobileNavOpen(false)} href="/seller/insights" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Insights</Link>
             <Link onClick={() => setMobileNavOpen(false)} href="/seller#orders-section" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Inventory overview</Link>
-            <Link onClick={() => setMobileNavOpen(false)} href="/seller/profile" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Seller profile</Link>
+            <Link onClick={() => setMobileNavOpen(false)} href="/seller/profile" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Seller profile</Link><Link onClick={() => setMobileNavOpen(false)} href="/seller/payout-settings" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Payments & payouts</Link><Link onClick={() => setMobileNavOpen(false)} href="/settings/security" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Password & security</Link>
             
             <div className="my-1 border-t border-[var(--rm-border)]" />
             <p className="px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--rm-muted)]">Your account</p>

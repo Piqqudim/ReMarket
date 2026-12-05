@@ -26,7 +26,8 @@ export type PublicRateLimitScope =
   | "business-review-read"
   | "business-review-write"
   | "product-review-read"
-  | "product-review-write";
+  | "product-review-write"
+  | "account-security";
 
 export type RateLimitResult = {
   allowed: boolean;
@@ -126,6 +127,14 @@ const PUBLIC_RATE_LIMITS: Record<
 
   "product-review-write": {
     limit: 5,
+    windowMs: 60_000,
+  },
+
+  // Email verification and password reset endpoints are deliberately tight.
+  // The in-memory limiter is per deployment instance; token reuse/expiry is
+  // additionally enforced in PostgreSQL.
+  "account-security": {
+    limit: 8,
     windowMs: 60_000,
   },
 };
