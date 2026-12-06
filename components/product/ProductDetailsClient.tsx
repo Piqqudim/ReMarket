@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowLeft,
   BadgeCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
@@ -17,6 +18,7 @@ import {
 
 import AddToCartButton from "@/components/cart/AddToCartButton";
 import ProductReviewsPanel from "@/components/product/ProductReviewsPanel";
+import ProductDeliveryEstimate from "@/components/product/ProductDeliveryEstimate";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 import SiteHeader from "@/components/layout/SiteHeader";
 
@@ -226,106 +228,393 @@ export default function ProductDetailsClient({ productId }: { productId: string 
     : null;
 
   return (
-    <div className="rm-storefront min-h-dvh bg-[var(--rm-page)] pb-24 lg:pb-10">
+    <div className="rm-storefront min-h-dvh bg-[var(--rm-page)] pb-28 lg:pb-10">
       <SiteHeader searchMode="PRODUCTS" />
-      <main id="main-content" className="rm-container py-5 sm:py-8">
-        <Link href="/shop" className="rm-text-link mb-5 inline-flex items-center gap-2"><ArrowLeft className="h-4 w-4" /> Back to products</Link>
+      <main id="main-content" className="rm-container py-4 sm:py-7 lg:py-8">
+        <Link
+          href="/shop"
+          className="rm-text-link mb-4 inline-flex min-h-9 items-center gap-2 text-xs sm:mb-6 sm:text-sm"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Back to products
+        </Link>
 
         {loading ? (
-          <div role="status" aria-busy="true" className="rm-panel flex min-h-[420px] items-center justify-center gap-3 text-sm text-[var(--rm-muted)]">
-            <RefreshCw className="h-5 w-5 animate-spin text-[var(--rm-coral)]" /> Loading product details…
+          <div
+            role="status"
+            aria-busy="true"
+            className="rm-panel flex min-h-[420px] items-center justify-center gap-3 text-sm text-[var(--rm-muted)]"
+          >
+            <RefreshCw className="h-5 w-5 animate-spin text-[var(--rm-coral)]" aria-hidden="true" />
+            Loading product details…
           </div>
         ) : error || !product ? (
-          <section className="rm-panel mx-auto flex min-h-[360px] max-w-2xl flex-col items-center justify-center px-6 py-12 text-center" role="alert">
-            <PackageCheck className="h-10 w-10 text-[var(--rm-coral)]" />
+          <section
+            className="rm-panel mx-auto flex min-h-[360px] max-w-2xl flex-col items-center justify-center px-6 py-12 text-center"
+            role="alert"
+          >
+            <PackageCheck className="h-10 w-10 text-[var(--rm-coral)]" aria-hidden="true" />
             <h1 className="mt-4 text-xl font-extrabold text-[var(--rm-ink)]">Product unavailable</h1>
-            <p className="mt-2 max-w-md text-sm leading-6 text-[var(--rm-muted)]">{error || "This product could not be found."}</p>
-            <button type="button" onClick={() => setRetryVersion((version) => version + 1)} className="rm-button rm-button-primary mt-5">Try again</button>
+            <p className="mt-2 max-w-md text-sm leading-6 text-[var(--rm-muted)]">
+              {error || "This product could not be found."}
+            </p>
+            <button
+              type="button"
+              onClick={() => setRetryVersion((version) => version + 1)}
+              className="rm-button rm-button-primary mt-5"
+            >
+              Try again
+            </button>
             <Link href="/shop" className="rm-text-link mt-4">Browse products</Link>
           </section>
         ) : (
           <>
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] lg:gap-10">
-              <section className="min-w-0" aria-label="Product images">
-                <div className="overflow-hidden rounded-3xl border border-[var(--rm-border)] bg-white">
-                  <div className="relative flex aspect-square items-center justify-center bg-[var(--rm-surface-muted)] p-0">
-                    {selected ? <img src={selected.url} alt={product.name} className="absolute inset-0 block h-full w-full min-h-0 min-w-0 object-contain object-center" /> : <div className="flex flex-col items-center gap-2 text-[var(--rm-muted)]"><ImageIcon className="h-12 w-12" /><span className="text-xs">No product image</span></div>}
-                    {images.length > 1 && <>
-                      <button type="button" aria-label="Previous product image" onClick={() => setSelectedImage((current) => (current - 1 + images.length) % images.length)} className="absolute left-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-sm"><ChevronLeft className="h-5 w-5" /></button>
-                      <button type="button" aria-label="Next product image" onClick={() => setSelectedImage((current) => (current + 1) % images.length)} className="absolute right-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-sm"><ChevronRight className="h-5 w-5" /></button>
-                    </>}
+            {/* Product gallery and purchase information */}
+            <div className="grid min-w-0 items-start gap-5 sm:gap-7 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] lg:gap-9 xl:gap-12">
+              <section
+                className="min-w-0 lg:sticky lg:top-[calc(var(--rm-header-height)+1.25rem)] lg:self-start"
+                aria-label="Product images"
+              >
+                <div className="overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-white shadow-[var(--rm-shadow-card)] sm:rounded-3xl">
+                  <div className="relative aspect-square w-full overflow-hidden bg-white">
+                    {selected ? (
+                      <img
+                        src={selected.url}
+                        alt={product.name}
+                        decoding="async"
+                        fetchPriority="high"
+                        className="absolute inset-0 block h-full w-full object-cover object-center"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]">
+                        <ImageIcon className="h-12 w-12" aria-hidden="true" />
+                        <span className="text-xs">No product image</span>
+                      </div>
+                    )}
+
+                    {images.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Previous product image"
+                          onClick={() => setSelectedImage((current) => (current - 1 + images.length) % images.length)}
+                          className="absolute left-2.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:left-4 sm:h-11 sm:w-11"
+                        >
+                          <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Next product image"
+                          onClick={() => setSelectedImage((current) => (current + 1) % images.length)}
+                          className="absolute right-2.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:right-4 sm:h-11 sm:w-11"
+                        >
+                          <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+
+                    {images.length > 1 && (
+                      <span className="absolute bottom-3 right-3 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-semibold text-white sm:bottom-4 sm:right-4">
+                        {selectedImage + 1} / {images.length}
+                      </span>
+                    )}
                   </div>
-                  {images.length > 1 && <div className="flex gap-2 overflow-x-auto border-t border-[var(--rm-border)] bg-white p-3" aria-label="Choose product image">
-                    {images.map((image, index) => <button key={image.id} type="button" onClick={() => setSelectedImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={selectedImage === index} className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 bg-[var(--rm-surface-muted)] p-0 ${selectedImage === index ? "border-[var(--rm-coral)]" : "border-transparent"}`}><img src={image.url} alt="" className="block h-full w-full object-contain object-center" /></button>)}
-                  </div>}
+
+                  {images.length > 1 && (
+                    <div
+                      className="flex gap-2 overflow-x-auto border-t border-[var(--rm-border)] bg-white p-2.5 sm:gap-3 sm:p-3"
+                      aria-label="Choose product image"
+                    >
+                      {images.map((image, index) => (
+                        <button
+                          key={image.id}
+                          type="button"
+                          onClick={() => setSelectedImage(index)}
+                          aria-label={`View product image ${index + 1}`}
+                          aria-pressed={selectedImage === index}
+                          className={`h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 bg-[var(--rm-surface-muted)] p-0 transition sm:h-[68px] sm:w-[68px] sm:rounded-xl ${selectedImage === index ? "border-[var(--rm-coral)]" : "border-transparent hover:border-[var(--rm-border-strong)]"}`}
+                        >
+                          <img
+                            src={image.url}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="block h-full w-full object-cover object-center"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+                <p className="mt-2 text-center text-[10px] text-[var(--rm-muted)] sm:mt-3">
+                  Product images provided by the seller.
+                </p>
               </section>
 
-              <section className="min-w-0">
-                <div className="mb-3 flex flex-wrap items-center gap-2">
-                  {product.category && <span className="rounded-full bg-[var(--rm-coral-soft)] px-3 py-1.5 text-[11px] font-bold text-[var(--rm-coral-dark)]">{product.category.parent?.name ? `${product.category.parent.name} · ` : ""}{product.category.name}</span>}
-                  {product.seller.verified && <span className="inline-flex items-center gap-1 rounded-full bg-[var(--rm-green-bg)] px-3 py-1.5 text-[11px] font-bold text-[var(--rm-green)]"><BadgeCheck className="h-3.5 w-3.5" /> Verified business</span>}
-                </div>
-                <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-[var(--rm-ink)] sm:text-3xl">{product.name}</h1>
-                <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-[var(--rm-muted)]">
-                  {product.rating !== null && product.reviewCount > 0 ? <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--rm-ink)]"><Star className="h-4 w-4 fill-current text-amber-500" />{product.rating.toFixed(1)} <span className="font-normal text-[var(--rm-muted)]">({product.reviewCount} reviews)</span></span> : <span>Not yet reviewed</span>}
-                  {product.stockQuantity === 0 ? <span className="font-semibold text-[var(--rm-red)]">Out of stock</span> : product.stockQuantity === null ? <span>Stock not tracked</span> : <span>{product.stockQuantity} available</span>}
-                </div>
-
-                <div className="mt-6 rounded-2xl border border-[var(--rm-border)] bg-white p-4 sm:p-5">
-                  <div className="flex flex-wrap items-baseline gap-3">
-                    <p className="text-2xl font-black tracking-tight text-[var(--rm-coral-dark)] sm:text-3xl">{formatNaira(product.price)}</p>
-                    {discount !== null && product.originalPrice !== null && <><span className="text-sm text-[var(--rm-muted)] line-through">{formatNaira(product.originalPrice)}</span><span className="rounded-md bg-[var(--rm-coral-soft)] px-2 py-1 text-[10px] font-extrabold text-[var(--rm-coral-dark)]">{discount}% OFF</span></>}
+              <div className="min-w-0 space-y-4 sm:space-y-5">
+                {/* Title, category, rating and availability */}
+                <section className="min-w-0">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    {product.category && (
+                      <span className="rounded-full bg-[var(--rm-coral-soft)] px-3 py-1.5 text-[10px] font-bold text-[var(--rm-coral-dark)] sm:text-[11px]">
+                        {product.category.parent?.name ? `${product.category.parent.name} · ` : ""}
+                        {product.category.name}
+                      </span>
+                    )}
+                    {product.seller.verified && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--rm-green-bg)] px-3 py-1.5 text-[10px] font-bold text-[var(--rm-green)] sm:text-[11px]">
+                        <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        Verified business
+                      </span>
+                    )}
                   </div>
-                  <p className="mt-2 text-xs text-[var(--rm-muted)]">The current selling price is used at checkout. Original price is shown only as a discount reference.</p>
-                  <div className="mt-5">
-                    {product.isPurchaseReady ? <AddToCartButton productId={product.id} availability={product.availability} price={product.price} stockQuantity={product.stockQuantity} /> : <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 text-xs leading-5 text-[var(--rm-muted)]">
-                      {product.availability !== "AVAILABLE" ? "This product is not currently marked as available for purchase." : product.stockQuantity === 0 ? "This product is currently out of stock." : !product.price || product.price <= 0 ? "A fixed selling price has not been provided, so checkout is unavailable." : "The seller has not completed the package measurements required for delivery checkout."}
-                    </div>}
+
+                  <h1 className="break-words text-[1.55rem] font-extrabold leading-[1.15] tracking-tight text-[var(--rm-ink)] sm:text-3xl lg:text-[2.15rem]">
+                    {product.name}
+                  </h1>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--rm-muted)]">
+                    {product.rating !== null && product.reviewCount > 0 ? (
+                      <a href="#product-reviews" className="inline-flex items-center gap-1.5 font-semibold text-[var(--rm-ink)] hover:text-[var(--rm-coral-dark)]">
+                        <Star className="h-4 w-4 fill-current text-amber-500" aria-hidden="true" />
+                        {product.rating.toFixed(1)}
+                        <span className="font-normal text-[var(--rm-muted)]">({product.reviewCount.toLocaleString("en-NG")} reviews)</span>
+                      </a>
+                    ) : (
+                      <span>Not yet reviewed</span>
+                    )}
+
+                    <span className="h-1 w-1 rounded-full bg-[var(--rm-border-strong)]" aria-hidden="true" />
+                    {product.stockQuantity === 0 ? (
+                      <span className="font-semibold text-[var(--rm-red)]">Out of stock</span>
+                    ) : product.stockQuantity === null ? (
+                      <span>Stock not tracked</span>
+                    ) : (
+                      <span className="font-semibold text-[var(--rm-green)]">
+                        {product.stockQuantity.toLocaleString("en-NG")} available
+                      </span>
+                    )}
                   </div>
-                </div>
+                </section>
 
-                <div className="mt-5 rounded-2xl border border-[var(--rm-border)] bg-white p-4 sm:p-5">
-                  <h2 className="text-sm font-extrabold text-[var(--rm-ink)]">Package measurements</h2>
-                  <p className="mt-1 text-xs leading-5 text-[var(--rm-muted)]">The seller-provided measurements used when checking delivery options.</p>
-                  <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3"><dt className="text-[11px] font-medium text-[var(--rm-muted)]">Weight</dt><dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">{product.shippingWeightKg !== null ? `${product.shippingWeightKg.toLocaleString("en-NG", { maximumFractionDigits: 2 })} kg` : "Not provided"}</dd></div>
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3"><dt className="text-[11px] font-medium text-[var(--rm-muted)]">Length</dt><dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">{product.shippingLengthCm !== null ? `${product.shippingLengthCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}</dd></div>
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3"><dt className="text-[11px] font-medium text-[var(--rm-muted)]">Width</dt><dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">{product.shippingWidthCm !== null ? `${product.shippingWidthCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}</dd></div>
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3"><dt className="text-[11px] font-medium text-[var(--rm-muted)]">Height</dt><dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">{product.shippingHeightCm !== null ? `${product.shippingHeightCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}</dd></div>
-                  </dl>
-                </div>
+                {/* Price and purchase controls */}
+                <section className="rounded-2xl border border-[var(--rm-border)] bg-white p-4 shadow-[var(--rm-shadow-card)] sm:p-5">
+                  <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                    <p className="text-[1.7rem] font-black leading-none tracking-tight text-[var(--rm-coral-dark)] sm:text-3xl">
+                      {formatNaira(product.price)}
+                    </p>
+                    {discount !== null && product.originalPrice !== null && (
+                      <>
+                        <span className="text-sm text-[var(--rm-muted)] line-through">
+                          {formatNaira(product.originalPrice)}
+                        </span>
+                        <span className="rounded-md bg-[var(--rm-coral-soft)] px-2 py-1 text-[10px] font-extrabold text-[var(--rm-coral-dark)]">
+                          Save {discount}%
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <p className="mt-2 text-[10px] leading-5 text-[var(--rm-muted)] sm:text-xs">
+                    Current selling price. Any crossed-out price is shown for comparison only.
+                  </p>
+                  <div className="mt-4">
+                    <AddToCartButton
+                      productId={product.id}
+                      availability={product.availability}
+                      price={product.price}
+                      stockQuantity={product.stockQuantity}
+                      isPurchaseReady={product.isPurchaseReady}
+                      hasShippingMeasurements={product.hasShippingMeasurements}
+                    />
+                  </div>
+                </section>
 
-                <div className="mt-5 rounded-2xl border border-[var(--rm-border)] bg-white p-4 sm:p-5">
-                  <h2 className="text-sm font-extrabold text-[var(--rm-ink)]">Product description</h2>
-                  <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-[var(--rm-muted)]">{product.description?.trim() || "The seller has not added a description for this product yet."}</p>
-                </div>
+                {/* Honest delivery estimate: actual rates are generated at checkout. */}
+                <ProductDeliveryEstimate
+                  isPurchaseReady={product.isPurchaseReady}
+                  hasShippingMeasurements={product.hasShippingMeasurements}
+                />
 
-                <div className="mt-5 rounded-2xl border border-[var(--rm-border)] bg-white p-4 sm:p-5">
-                  <div className="flex items-center justify-between gap-3">
+                {/* Store identity and admin-managed ReMarket contact numbers */}
+                <section className="rounded-2xl border border-[var(--rm-border)] bg-white p-4 shadow-[var(--rm-shadow-card)] sm:p-5">
+                  <div className="flex min-w-0 items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-[var(--rm-surface-muted)]">{product.seller.imageUrl ? <img src={product.seller.imageUrl} alt="" className="h-full w-full object-cover" /> : <ShieldCheck className="h-6 w-6 text-[var(--rm-coral)]" />}</div>
-                      <div className="min-w-0"><Link href={`/seller/${encodeURIComponent(product.seller.id)}`} className="break-words text-sm font-extrabold text-[var(--rm-ink)] hover:text-[var(--rm-coral-dark)]">{product.seller.name}</Link><p className="mt-1 text-xs text-[var(--rm-muted)]">{product.seller.verified ? "Verified business" : "ReMarket business"}</p></div>
+                      <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)]">
+                        {product.seller.imageUrl ? (
+                          <img src={product.seller.imageUrl} alt={`${product.seller.name} logo`} className="h-full w-full object-cover" />
+                        ) : (
+                          <ShieldCheck className="h-6 w-6 text-[var(--rm-coral)]" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-muted)]">Sold by</p>
+                        <Link
+                          href={`/seller/${encodeURIComponent(product.seller.id)}`}
+                          className="mt-0.5 block truncate text-sm font-extrabold text-[var(--rm-ink)] hover:text-[var(--rm-coral-dark)]"
+                        >
+                          {product.seller.name}
+                        </Link>
+                        <p className="mt-0.5 text-[10px] text-[var(--rm-muted)]">
+                          {product.seller.verified ? "Verified ReMarket business" : "ReMarket business"}
+                        </p>
+                      </div>
                     </div>
-                    <Link href={`/seller/${encodeURIComponent(product.seller.id)}`} className="rm-button rm-button-secondary shrink-0">View store</Link>
+                    <Link
+                      href={`/seller/${encodeURIComponent(product.seller.id)}`}
+                      className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--rm-border)] px-3 text-[10px] font-bold text-[var(--rm-coral-dark)] transition hover:border-[var(--rm-coral)] hover:bg-[var(--rm-coral-soft)] sm:text-xs"
+                    >
+                      View store <ArrowLeft className="h-3.5 w-3.5 rotate-180" aria-hidden="true" />
+                    </Link>
                   </div>
-                  {product.seller.location?.area && <p className="mt-4 flex items-center gap-2 text-xs text-[var(--rm-muted)]"><MapPin className="h-4 w-4 shrink-0 text-[var(--rm-coral)]" />{product.seller.location.area}{product.seller.location.street ? ` · ${product.seller.location.street}` : ""}</p>}
-                  {product.seller.publicContacts.length > 0 && <div className="mt-4 border-t border-[var(--rm-border)] pt-3"><p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[var(--rm-muted)]">Contact ReMarket</p><div className="flex flex-wrap gap-2">{product.seller.publicContacts.map((contact) => <div key={contact.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--rm-surface-muted)] px-3 py-2"><span className="text-[10px] font-semibold text-[var(--rm-muted)]">{contact.label}</span><a href={`tel:${contact.phone}`} className="text-xs font-extrabold text-[var(--rm-coral-dark)]">{contact.phone}</a>{contact.whatsappEnabled && <a href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-[var(--rm-green)]">WhatsApp</a>}</div>)}</div></div>}
+
+                  {product.seller.location?.area && (
+                    <p className="mt-4 flex items-start gap-2 border-t border-[var(--rm-border)] pt-3 text-xs leading-5 text-[var(--rm-muted)]">
+                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rm-coral)]" aria-hidden="true" />
+                      <span>
+                        {product.seller.location.area}
+                        {product.seller.location.street ? ` · ${product.seller.location.street}` : ""}
+                      </span>
+                    </p>
+                  )}
+
+                  {product.seller.publicContacts.length > 0 && (
+                    <div className="mt-4 border-t border-[var(--rm-border)] pt-3">
+                      <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--rm-muted)]">
+                        Official ReMarket contacts
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {product.seller.publicContacts.map((contact) => (
+                          <div key={contact.id} className="min-w-0 rounded-xl bg-[var(--rm-surface-muted)] p-3">
+                            <p className="truncate text-[10px] font-semibold text-[var(--rm-muted)]">{contact.label}</p>
+                            <a
+                              href={`tel:${contact.phone}`}
+                              className="mt-1 inline-flex min-h-8 items-center text-sm font-extrabold text-[var(--rm-coral-dark)] hover:underline"
+                            >
+                              {contact.phone}
+                            </a>
+                            {contact.whatsappEnabled && (
+                              <a
+                                href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1 flex min-h-9 items-center justify-center rounded-lg bg-[var(--rm-green-bg)] px-3 text-[11px] font-bold text-[var(--rm-green)] hover:brightness-95"
+                              >
+                                Contact via WhatsApp
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+            </div>
+
+            {/* Supporting product information: compact disclosures and readable copy. */}
+            <div className="mt-6 grid min-w-0 gap-4 lg:mt-9 lg:grid-cols-[minmax(250px,0.78fr)_minmax(0,1.22fr)]">
+              <details className="group min-w-0 overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-white shadow-[var(--rm-shadow-card)]">
+                <summary className="flex min-h-[68px] cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 marker:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--rm-coral)] sm:px-5 [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0">
+                    <span className="block text-sm font-extrabold text-[var(--rm-ink)]">Package measurements</span>
+                    <span className="mt-1 block text-[10px] leading-4 text-[var(--rm-muted)]">Used to request accurate courier rates</span>
+                  </span>
+                  <ChevronDown className="h-5 w-5 shrink-0 text-[var(--rm-muted)] transition-transform group-open:rotate-180" aria-hidden="true" />
+                </summary>
+                <div className="border-t border-[var(--rm-border)] p-4 sm:p-5">
+                  <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
+                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Weight</dt>
+                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
+                        {product.shippingWeightKg !== null ? `${product.shippingWeightKg.toLocaleString("en-NG", { maximumFractionDigits: 2 })} kg` : "Not provided"}
+                      </dd>
+                    </div>
+                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
+                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Length</dt>
+                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
+                        {product.shippingLengthCm !== null ? `${product.shippingLengthCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}
+                      </dd>
+                    </div>
+                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
+                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Width</dt>
+                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
+                        {product.shippingWidthCm !== null ? `${product.shippingWidthCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}
+                      </dd>
+                    </div>
+                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
+                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Height</dt>
+                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
+                        {product.shippingHeightCm !== null ? `${product.shippingHeightCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}
+                      </dd>
+                    </div>
+                  </dl>
+                  {!product.hasShippingMeasurements && (
+                    <p className="mt-3 text-[11px] leading-5 text-[var(--rm-coral-dark)]">
+                      Complete package measurements are required before ReMarket can request courier rates.
+                    </p>
+                  )}
                 </div>
+              </details>
+
+              <section className="min-w-0 rounded-2xl border border-[var(--rm-border)] bg-white p-4 shadow-[var(--rm-shadow-card)] sm:p-5">
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--rm-coral-dark)]">Product information</p>
+                <h2 className="mt-1 text-base font-extrabold text-[var(--rm-ink)]">Description</h2>
+                <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-[var(--rm-muted)]">
+                  {product.description?.trim() || "The seller has not added a description for this product yet."}
+                </p>
               </section>
             </div>
 
-            <ProductReviewsPanel productId={product.id} />
+            <div id="product-reviews" className="scroll-mt-24">
+              <ProductReviewsPanel productId={product.id} />
+            </div>
 
-            {related.length > 0 && <section className="mt-12" aria-labelledby="related-products-heading">
-              <div className="mb-4 flex items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-[var(--rm-coral)]">Keep exploring</p><h2 id="related-products-heading" className="mt-1 text-xl font-extrabold text-[var(--rm-ink)]">Related products</h2></div><Link href="/shop" className="rm-text-link">View all products</Link></div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                {related.map((item) => <Link key={item.id} href={`/product/${encodeURIComponent(item.id)}`} className="group overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-white transition hover:-translate-y-0.5 hover:shadow-md">
-                  <div className="rm-product-media">{item.imageUrl ? <img src={item.imageUrl} alt={item.name} loading="lazy" className="rm-product-image" /> : <div className="grid h-full w-full place-items-center text-[var(--rm-muted)]"><ImageIcon className="h-8 w-8" /></div>}</div>
-                  <div className="p-3"><p className="line-clamp-2 min-h-10 text-xs font-bold text-[var(--rm-ink)] group-hover:text-[var(--rm-coral-dark)]">{item.name}</p><p className="mt-2 text-sm font-extrabold text-[var(--rm-coral-dark)]">{formatNaira(item.price)}</p></div>
-                </Link>)}
-              </div>
-            </section>}
+            {related.length > 0 && (
+              <section className="mt-9 sm:mt-12" aria-labelledby="related-products-heading">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--rm-coral)] sm:text-xs">Keep exploring</p>
+                    <h2 id="related-products-heading" className="mt-1 text-lg font-extrabold text-[var(--rm-ink)] sm:text-xl">
+                      Related products
+                    </h2>
+                  </div>
+                  <Link href="/shop" className="rm-text-link text-xs sm:text-sm">View all products</Link>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
+                  {related.map((item) => (
+                    <Link
+                      key={item.id}
+                      href={`/product/${encodeURIComponent(item.id)}`}
+                      className="group min-w-0 overflow-hidden rounded-xl border border-[var(--rm-border)] bg-white transition hover:-translate-y-0.5 hover:shadow-md sm:rounded-2xl"
+                    >
+                      <div className="relative aspect-square overflow-hidden bg-[var(--rm-surface-muted)]">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="block h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.025]"
+                          />
+                        ) : (
+                          <div className="grid h-full w-full place-items-center text-[var(--rm-muted)]">
+                            <ImageIcon className="h-8 w-8" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-2.5 sm:p-3">
+                        <p className="line-clamp-2 min-h-10 break-words text-[11px] font-bold leading-5 text-[var(--rm-ink)] group-hover:text-[var(--rm-coral-dark)] sm:text-xs">
+                          {item.name}
+                        </p>
+                        <p className="mt-2 text-xs font-extrabold text-[var(--rm-coral-dark)] sm:text-sm">
+                          {formatNaira(item.price)}
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         )}
       </main>

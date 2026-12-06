@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -7,7 +8,6 @@ import { getSession } from "next-auth/react";
 
 import {
   Home,
-  MapPin,
   ShoppingBag,
   UserCircle,
 } from "lucide-react";
@@ -78,9 +78,6 @@ export default function MobileBottomNav() {
   const [isAuthenticated, setIsAuthenticated] =
     useState(false);
 
-  const [sessionLoading, setSessionLoading] =
-    useState(true);
-
   const requestVersionRef = useRef(0);
 
   /*
@@ -126,22 +123,20 @@ export default function MobileBottomNav() {
           parseAccountRole(rawUser.role),
         );
       } catch (error) {
+        if (
+          cancelled ||
+          requestVersion !== requestVersionRef.current
+        ) {
+          return;
+        }
+
         console.error(
           "Mobile navigation session error:",
           error,
         );
 
-        if (!cancelled) {
-          setIsAuthenticated(false);
-          setAccountRole(null);
-        }
-      } finally {
-        if (
-          !cancelled &&
-          requestVersion === requestVersionRef.current
-        ) {
-          setSessionLoading(false);
-        }
+        setIsAuthenticated(false);
+        setAccountRole(null);
       }
     }
 
@@ -191,8 +186,6 @@ export default function MobileBottomNav() {
     pathname.startsWith("/shop/") ||
     pathname.startsWith("/product/");
 
-  const nearbyActive = pathname === "/near-me" || pathname.startsWith("/near-me/");
-
   const accountActive =
     isAccountPath(pathname);
 
@@ -222,12 +215,6 @@ export default function MobileBottomNav() {
       href: "/",
       active: homeActive,
       icon: Home,
-    },
-    {
-      label: "Nearby",
-      href: "/near-me",
-      active: nearbyActive,
-      icon: MapPin,
     },
     {
       label: "Products",
@@ -268,14 +255,11 @@ export default function MobileBottomNav() {
       <div
         className="
           mx-auto grid w-full max-w-[600px]
-          grid-cols-4
+          grid-cols-3
         "
       >
         {items.map((item) => {
           const Icon = item.icon;
-
-          const isAccountItem =
-            item.label === "Account";
 
           return (
             <Link
@@ -283,11 +267,6 @@ export default function MobileBottomNav() {
               href={item.href}
               aria-current={
                 item.active ? "page" : undefined
-              }
-              aria-disabled={
-                isAccountItem && sessionLoading
-                  ? undefined
-                  : undefined
               }
               className={`
                 flex min-h-[54px]

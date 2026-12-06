@@ -1243,6 +1243,333 @@
 .rm-admin-content nav.fixed.inset-x-0.bottom-0 { display: none !important; }
 .rm-admin-workspace-sidebar { box-shadow: 1px 0 0 rgba(23, 32, 42, 0.02); }
 
+
+/* =========================================================
+   PUBLIC SELLER STOREFRONT — RESPONSIVE LAYOUT REFINEMENT
+   Scoped to the seller storefront so other pages are untouched.
+========================================================= */
+
+.rm-seller-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "products"
+    "contact"
+    "reviews"
+    "about";
+  gap: clamp(24px, 4vw, 36px);
+  align-items: start;
+}
+
+/* The content wrapper is only structural. Its sections become grid items
+   so the contact panel can move between sections at different breakpoints. */
+.rm-seller-page-grid > .contents {
+  display: contents;
+}
+
+.rm-seller-products { grid-area: products; min-width: 0; }
+.rm-seller-contact-wrap { grid-area: contact; min-width: 0; }
+.rm-seller-reviews { grid-area: reviews; min-width: 0; }
+.rm-seller-about { grid-area: about; min-width: 0; }
+
+.rm-seller-hero {
+  border-radius: 18px;
+}
+
+.rm-seller-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rm-seller-title {
+  overflow-wrap: anywhere;
+}
+
+.rm-seller-hero-actions > a,
+.rm-seller-hero-actions > button {
+  white-space: nowrap;
+}
+
+.rm-seller-section-nav {
+  scroll-margin-top: var(--rm-header-height, 64px);
+}
+
+.rm-seller-section-nav a {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  align-items: center;
+  border-radius: 10px;
+  line-height: 1.25;
+}
+
+.rm-seller-section-nav a:focus-visible,
+.rm-seller-storefront a:focus-visible,
+.rm-seller-storefront button:focus-visible {
+  outline: 2px solid var(--rm-coral);
+  outline-offset: 2px;
+}
+
+.rm-seller-products,
+.rm-seller-reviews,
+.rm-seller-contact-panel,
+.rm-seller-about {
+  scroll-margin-top: calc(var(--rm-header-height, 64px) + 58px);
+}
+
+/* Avoid the global five-column storefront rule shrinking seller products
+   too much when a right-hand contact panel is present. */
+.rm-seller-storefront .rm-seller-product-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rm-seller-storefront .rm-seller-product-card {
+  min-width: 0;
+  border-radius: 14px;
+}
+
+.rm-seller-storefront .rm-seller-product-card .rm-product-media {
+  aspect-ratio: 1 / 1;
+}
+
+.rm-seller-storefront .rm-seller-product-details {
+  min-width: 0;
+  padding: 10px 10px 12px;
+}
+
+.rm-seller-storefront .rm-seller-product-card .rm-product-title {
+  min-height: 2.7em;
+  margin: 3px 0 4px;
+  font-size: 0.875rem !important;
+  line-height: 1.4;
+  font-weight: 700;
+}
+
+.rm-seller-storefront .rm-seller-product-card .rm-product-price {
+  font-size: 1.0625rem !important;
+  line-height: 1.25;
+}
+
+.rm-seller-storefront .rm-seller-product-card .rm-product-category {
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+
+.rm-seller-storefront .rm-seller-product-card .rm-product-details > p.line-clamp-2 {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.rm-seller-storefront .rm-seller-product-card .rm-icon-button {
+  width: 38px;
+  height: 38px;
+}
+
+.rm-seller-contact-wrap {
+  align-self: start;
+}
+
+.rm-seller-contact-panel {
+  min-width: 0;
+  border-radius: 18px;
+  box-shadow: var(--rm-shadow-card);
+}
+
+.rm-seller-contact-item {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.rm-seller-contact-item > p {
+  flex-basis: 100%;
+}
+
+.rm-seller-contact-item > a {
+  min-height: 40px;
+  overflow-wrap: anywhere;
+}
+
+.rm-seller-contact-item > a[href^="https://wa.me/"] {
+  min-height: 40px;
+  margin-top: 0;
+  padding-inline: 10px;
+}
+
+.rm-seller-about {
+  border-radius: 18px;
+}
+
+.rm-seller-review-layout > * {
+  min-width: 0;
+}
+
+.rm-seller-review-layout article {
+  overflow-wrap: anywhere;
+}
+
+.rm-seller-review-layout textarea {
+  min-width: 0;
+}
+
+.rm-seller-review-layout button {
+  touch-action: manipulation;
+}
+
+@media (min-width: 640px) {
+  .rm-seller-storefront .rm-seller-product-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .rm-seller-storefront .rm-seller-product-details {
+    padding: 12px 12px 14px;
+  }
+
+  .rm-seller-storefront .rm-seller-product-card .rm-product-title {
+    font-size: 0.9375rem !important;
+  }
+
+  .rm-seller-storefront .rm-seller-product-card .rm-product-price {
+    font-size: 1.125rem !important;
+  }
+}
+
+@media (min-width: 1024px) {
+  .rm-seller-page-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(270px, 310px);
+    grid-template-areas:
+      "products contact"
+      "reviews contact"
+      "about contact";
+    column-gap: 26px;
+    row-gap: 36px;
+  }
+
+  .rm-seller-contact-wrap {
+    position: sticky;
+    top: 130px;
+  }
+
+  .rm-seller-storefront .rm-seller-product-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .rm-seller-page-grid {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    column-gap: 32px;
+  }
+
+  .rm-seller-storefront .rm-seller-product-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+@media (max-width: 639px) {
+  .rm-seller-hero {
+    border-radius: 16px;
+  }
+
+  .rm-seller-hero-actions > a {
+    min-height: 46px;
+  }
+
+  .rm-seller-section-nav .rm-container {
+    padding-inline: 12px;
+  }
+
+  .rm-seller-section-nav a {
+    min-height: 44px;
+    padding-inline: 4px;
+    font-size: 0.75rem;
+  }
+
+  .rm-seller-contact-panel {
+    padding: 14px;
+  }
+
+  .rm-seller-review-layout {
+    gap: 14px;
+  }
+}
+
+@media (max-width: 359px) {
+  .rm-seller-storefront .rm-seller-product-grid {
+    gap: 8px;
+  }
+
+  .rm-seller-storefront .rm-seller-product-details {
+    padding: 9px 8px 10px;
+  }
+
+  .rm-seller-storefront .rm-seller-product-card .rm-product-title {
+    font-size: 0.8125rem !important;
+  }
+
+  .rm-seller-section-nav .rm-container {
+    padding-inline: 8px;
+  }
+}
+
+/* Keep seller section tabs below the complete sticky site header.
+   The public header is two rows on mobile/tablet and adds a category row on desktop. */
+@media (min-width: 1024px) {
+  .rm-seller-section-nav {
+    top: 123px;
+  }
+
+  .rm-seller-products,
+  .rm-seller-reviews,
+  .rm-seller-contact-panel,
+  .rm-seller-about {
+    scroll-margin-top: 176px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .rm-seller-section-nav {
+    top: 116px;
+  }
+
+  .rm-seller-products,
+  .rm-seller-reviews,
+  .rm-seller-contact-panel,
+  .rm-seller-about {
+    scroll-margin-top: 166px;
+  }
+}
+
+@media (max-width: 767px) {
+  .rm-seller-section-nav {
+    top: 104px;
+  }
+
+  .rm-seller-products,
+  .rm-seller-reviews,
+  .rm-seller-contact-panel,
+  .rm-seller-about {
+    scroll-margin-top: 154px;
+  }
+}
+
+
+
+
+
+
+
+
 /* Public seller storefront: comfortable reading sizes on mobile and desktop. */
 .rm-seller-storefront {
   font-family: var(--rm-font-sans);

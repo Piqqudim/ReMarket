@@ -257,7 +257,7 @@ function ProductCard({ product, sellerCategory, saved, saving, savedLoading, onS
   const href = `/product/${encodeURIComponent(product.id)}`;
 
   return (
-    <article className="rm-product-card group flex h-full min-w-0 flex-col">
+    <article className="rm-product-card rm-seller-product-card group flex h-full min-w-0 flex-col">
       <div className="rm-product-media">
         <Link
           href={href}
@@ -301,7 +301,7 @@ function ProductCard({ product, sellerCategory, saved, saving, savedLoading, onS
         </span>
       </div>
 
-      <div className="rm-product-details flex min-w-0 flex-1 flex-col p-2.5 sm:p-3.5">
+      <div className="rm-product-details rm-seller-product-details flex min-w-0 flex-1 flex-col p-2.5 sm:p-3.5">
         {product.category && (
           <p className="rm-product-category mb-1 text-[8px] uppercase tracking-wide sm:text-[9px]">
             {categoryLabel(product.category)}
@@ -628,17 +628,17 @@ function SellerPageContent({ id }: { id: string }) {
     : <>
       <section className="w-full border-b border-[var(--rm-border)] bg-[var(--rm-cream)]">
         <div className="rm-container py-5 sm:py-8">
-          <div className="rounded-[24px] border border-[var(--rm-border)] bg-white px-4 py-5 shadow-[var(--rm-shadow-card)] sm:px-6 sm:py-7 lg:px-8">
-          <div className="mb-4 flex min-w-0 items-center gap-2 overflow-hidden text-xs font-medium text-[var(--rm-muted)] sm:mb-5">
+          <div className="rm-seller-hero rounded-[22px] border border-[var(--rm-border)] bg-white px-3.5 py-4 shadow-[var(--rm-shadow-card)] sm:px-6 sm:py-6 lg:px-7 lg:py-7">
+          <div className="rm-seller-breadcrumb mb-3 flex min-w-0 items-center gap-2 overflow-hidden text-[11px] font-medium text-[var(--rm-muted)] sm:mb-5">
             <Link href="/" className="hover:text-[var(--rm-coral-dark)]">Home</Link>
             <span>/</span>
             <span>Stores</span>
             <span>/</span>
             <span className="min-w-0 truncate font-semibold text-[var(--rm-text)]">{seller.name}</span>
           </div>
-          <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-center gap-3.5 sm:gap-5">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--rm-border)] bg-white text-lg font-extrabold text-[var(--rm-coral-dark)] sm:h-20 sm:w-20 sm:rounded-2xl sm:text-2xl">
+          <div className="rm-seller-hero-main flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-4 lg:gap-5">
+              <div className="rm-seller-avatar flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-cream)] text-lg font-extrabold text-[var(--rm-coral-dark)] sm:h-[76px] sm:w-[76px] sm:text-2xl lg:h-[84px] lg:w-[84px]">
                 {seller.imageUrl ? <img src={seller.imageUrl} alt={`${seller.name} logo`} className="h-full w-full object-cover" /> : getInitials(seller.name)}
               </div>
               <div className="min-w-0">
@@ -646,34 +646,34 @@ function SellerPageContent({ id }: { id: string }) {
                   <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--rm-coral-dark)]">ReMarket storefront</p>
                   {seller.verified && <span className="inline-flex items-center gap-1 rounded-full bg-[var(--rm-green-bg)] px-2 py-1 text-[9px] font-bold text-[var(--rm-green)]"><BadgeCheck size={12} /> Verified</span>}
                 </div>
-                <h1 className="mt-1 break-words text-lg font-extrabold leading-tight tracking-tight text-[var(--rm-ink)] sm:text-2xl lg:text-[28px]">{seller.name}</h1>
-                {seller.ownerName && <p className="mt-0.5 truncate text-[11px] text-[var(--rm-muted)]">Owned by {seller.ownerName}</p>}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <h1 className="rm-seller-title mt-1 break-words text-xl font-extrabold leading-[1.12] tracking-tight text-[var(--rm-ink)] sm:text-2xl lg:text-[28px]">{seller.name}</h1>
+                {seller.ownerName && <p className="mt-1 break-words text-xs text-[var(--rm-muted)]">Owned by {seller.ownerName}</p>}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   {(seller.businessCategories[0] || seller.category) && <span className="rounded-md bg-white px-2 py-1 text-[9px] font-semibold text-[var(--rm-text)] ring-1 ring-inset ring-[var(--rm-border)]">{seller.businessCategories[0] ? categoryLabel(seller.businessCategories[0]) : seller.category}</span>}
                   <span className={`rounded-md px-2 py-1 text-[9px] font-bold ${seller.availability === "AVAILABLE" ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : seller.availability === "UNAVAILABLE" ? "bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]" : "bg-[var(--rm-yellow-bg)] text-[var(--rm-coral-dark)]"}`}>{getAvailabilityLabel(seller.availability)}</span>
                   {seller.location?.area && <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[9px] font-semibold text-[var(--rm-muted)] ring-1 ring-inset ring-[var(--rm-border)]"><MapPin size={10} />{seller.location.area}</span>}
                 </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] font-medium text-[var(--rm-muted)] sm:mt-3 sm:gap-x-4 sm:text-[11px]">
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-[var(--rm-muted)]">
                   <span className="inline-flex items-center gap-1"><Package size={12} className="shrink-0 text-[var(--rm-coral)]" />{seller.productCount.toLocaleString("en-NG")} products</span>
                   <a href="#seller-reviews" className="inline-flex items-center gap-1 hover:text-[var(--rm-coral-dark)]"><Star size={12} className="shrink-0 fill-[#FFB300] text-[#FFB300]" />{seller.reviewCount > 0 ? `${seller.averageRating.toFixed(1)} · ` : ""}{seller.reviewCount.toLocaleString("en-NG")} reviews</a>
                 </div>
               </div>
             </div>
-            <div className="flex w-full shrink-0 gap-2 sm:w-auto sm:pl-3">
-              <a href="#seller-contact" className="rm-button rm-button-primary min-h-10 min-w-0 flex-1 px-3 text-[11px] sm:flex-none sm:px-4 sm:text-[13px]"><MessageCircle size={14} />Contact ReMarket</a>
-              <button type="button" onClick={() => void shareSeller()} aria-label="Share store" className="rm-button rm-button-secondary min-h-10 min-w-0 flex-1 px-3 text-[11px] sm:flex-none sm:px-4 sm:text-[13px]"><Share2 size={14} /><span>Share</span></button>
+            <div className="rm-seller-hero-actions flex w-full shrink-0 items-center gap-2 sm:w-auto sm:pl-3">
+              <a href="#seller-contact" className="rm-button rm-button-primary min-h-11 min-w-0 flex-1 justify-center px-3 text-sm sm:flex-none sm:px-4"><MessageCircle size={15} />Contact ReMarket</a>
+              <button type="button" onClick={() => void shareSeller()} aria-label="Share store" className="rm-button rm-button-secondary min-h-11 min-w-11 shrink-0 justify-center px-3 sm:min-w-0 sm:px-4"><Share2 size={15} /><span className="hidden sm:inline">Share</span></button>
             </div>
           </div>
           </div>
         </div>
       </section>
 
-      <nav aria-label="Seller storefront sections" className="sticky top-[var(--rm-header-height)] z-30 w-full border-b border-[var(--rm-border)] bg-white/95 backdrop-blur">
-        <div className="rm-container flex items-center gap-1 overflow-x-auto py-1.5 sm:py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <a href="#seller-products" className="shrink-0 rounded-lg bg-[var(--rm-coral-soft)] px-3 py-2 text-[10px] font-bold sm:px-3.5 sm:py-2.5 sm:text-[11px] text-[var(--rm-coral-dark)]">Products</a>
-          <a href="#seller-about" className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold sm:px-3.5 sm:py-2.5 sm:text-[11px] text-[var(--rm-text)] transition hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-coral-dark)]">About</a>
-          <a href="#seller-contact" className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold sm:px-3.5 sm:py-2.5 sm:text-[11px] text-[var(--rm-text)] transition hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-coral-dark)]">Contact &amp; location</a>
-          <a href="#seller-reviews" className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold sm:px-3.5 sm:py-2.5 sm:text-[11px] text-[var(--rm-text)] transition hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-coral-dark)]">Reviews <span className="ml-1 text-[9px] opacity-70">{seller.reviewCount}</span></a>
+      <nav aria-label="Seller storefront sections" className="rm-seller-section-nav sticky top-[var(--rm-header-height)] z-30 w-full border-b border-[var(--rm-border)] bg-white/95 backdrop-blur">
+        <div className="rm-container grid grid-cols-4 items-center gap-1 py-2 sm:flex sm:gap-2 sm:overflow-x-auto sm:py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <a href="#seller-products" className="shrink-0 rounded-lg bg-[var(--rm-coral-soft)] justify-center px-1.5 py-2.5 text-center text-[11px] font-bold sm:justify-start sm:px-3.5 sm:py-2.5 sm:text-[12px] text-[var(--rm-coral-dark)]">Products</a>
+          <a href="#seller-about" className="shrink-0 rounded-lg justify-center px-1.5 py-2.5 text-center text-[11px] font-semibold sm:justify-start sm:px-3.5 sm:py-2.5 sm:text-[12px] text-[var(--rm-text)] transition hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-coral-dark)]">About</a>
+          <a href="#seller-contact" className="shrink-0 rounded-lg justify-center px-1.5 py-2.5 text-center text-[11px] font-semibold sm:justify-start sm:px-3.5 sm:py-2.5 sm:text-[12px] text-[var(--rm-text)] transition hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-coral-dark)]">Contact &amp; location</a>
+          <a href="#seller-reviews" className="shrink-0 rounded-lg justify-center px-1.5 py-2.5 text-center text-[11px] font-semibold sm:justify-start sm:px-3.5 sm:py-2.5 sm:text-[12px] text-[var(--rm-text)] transition hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-coral-dark)]">Reviews <span className="ml-1 text-[9px] opacity-70">{seller.reviewCount}</span></a>
         </div>
       </nav>
 
@@ -681,9 +681,9 @@ function SellerPageContent({ id }: { id: string }) {
         {savedNotice && <div role="status" aria-live="polite" className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--rm-border-strong)] bg-[var(--rm-coral-soft)] px-4 py-3 text-[11px] font-semibold text-[var(--rm-coral-dark)]"><Heart size={14} /><span>{savedNotice}</span>{savedAuthRequired && <Link href={`/buyer/login?callbackUrl=${encodeURIComponent(`/seller/${id}`)}`} className="font-extrabold underline underline-offset-2">Sign in</Link>}</div>}
         {shareNotice && <p role="status" className="mb-4 rounded-lg border border-[var(--rm-border)] bg-white px-4 py-3 text-[11px] font-semibold text-[var(--rm-muted)]">{shareNotice}</p>}
 
-        <div className="grid min-w-0 gap-5 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_292px] xl:grid-cols-[minmax(0,1fr)_310px] xl:gap-7">
-          <div className="min-w-0 space-y-7 sm:space-y-10">
-            <section id="seller-products" className="scroll-mt-24 min-w-0 sm:scroll-mt-28">
+        <div className="rm-seller-page-grid min-w-0">
+          <div className="contents">
+            <section id="seller-products" className="rm-seller-products scroll-mt-24 min-w-0 sm:scroll-mt-28">
               <div className="rm-section-heading mb-3 flex flex-col items-stretch gap-2.5 border-b border-[var(--rm-border)] pb-3 sm:mb-4 sm:flex-row sm:items-end sm:justify-between sm:gap-3 sm:pb-4">
                 <div>
                   <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--rm-coral-dark)]">Store catalogue</p>
@@ -703,18 +703,18 @@ function SellerPageContent({ id }: { id: string }) {
 
               {seller.products.length > 0 ? filteredProducts.length > 0 ? <>
                 <div className="mb-3 flex items-center justify-between gap-2 text-[10px] text-[var(--rm-muted)]"><span>{filteredProducts.length} matching {filteredProducts.length === 1 ? "product" : "products"}</span>{(productSearch || activeProductCategory !== "All") && <button type="button" onClick={() => { setProductSearch(""); setActiveProductCategory("All"); }} className="font-bold text-[var(--rm-coral-dark)] hover:underline">Reset</button>}</div>
-                <div className="rm-product-grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4 xl:gap-4">
+                <div className="rm-product-grid rm-seller-product-grid min-w-0">
                   {filteredProducts.map((product) => <ProductCard key={product.id} product={product} sellerCategory={seller.category} saved={Boolean(savedListingIds[savedKey("PRODUCT", product.id)])} saving={savingListingKey === savedKey("PRODUCT", product.id)} savedLoading={savedListingsLoading} onSave={(type, listingId) => { void toggleSaved(type, listingId); }} />)}
                 </div>
               </> : <div className="rm-empty-state min-h-[170px] rounded-xl border border-dashed border-[var(--rm-border-strong)] bg-[var(--rm-surface-muted)] px-4 py-7 sm:min-h-[220px] sm:py-10"><Search size={26} className="mx-auto text-[var(--rm-subtle)]" /><p className="mt-3 text-sm font-bold text-[var(--rm-text)]">No matching products</p><p className="mt-1 text-[11px] text-[var(--rm-subtle)]">Try another search or category.</p><button type="button" onClick={() => { setProductSearch(""); setActiveProductCategory("All"); }} className="mt-4 rounded-lg border border-[var(--rm-border)] bg-white px-4 py-2 text-[10px] font-bold text-[var(--rm-coral-dark)]">Reset filters</button></div> : <div className="rm-empty-state min-h-[170px] rounded-xl border border-dashed border-[var(--rm-border-strong)] bg-[var(--rm-surface-muted)] px-4 py-7 sm:min-h-[220px] sm:py-10"><Package size={30} className="mx-auto text-[var(--rm-subtle)]" /><p className="mt-3 text-sm font-bold text-[var(--rm-text)]">No products listed yet</p><p className="mt-1 text-[11px] text-[var(--rm-subtle)]">Contact ReMarket to ask about this business’s current availability.</p></div>}
             </section>
 
 
-            <section id="seller-reviews" className="scroll-mt-24 border-t border-[var(--rm-border)] pt-6 sm:scroll-mt-28 sm:pt-8">
+            <section id="seller-reviews" className="rm-seller-reviews scroll-mt-24 border-t border-[var(--rm-border)] pt-6 sm:scroll-mt-28 sm:pt-8">
               <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--rm-coral-dark)]">Buyer feedback</p><h2 className="rm-section-title mt-1">Ratings &amp; reviews</h2><p className="rm-section-subtitle mt-1">Reviews shared by ReMarket buyer accounts.</p></div></div>
               {reviewSuccess && <p role="status" className="mb-4 rounded-lg border border-[var(--rm-green-bg)] bg-[var(--rm-green-bg)] px-4 py-3 text-[11px] font-semibold text-[var(--rm-green)]">{reviewSuccess}</p>}
               {reviewError && <p role="alert" className="mb-4 rounded-lg border border-[var(--rm-border-strong)] bg-[var(--rm-coral-soft)] px-4 py-3 text-[11px] font-semibold text-[var(--rm-coral-dark)]">{reviewError}</p>}
-              <div className="grid min-w-0 gap-3 sm:gap-4 xl:grid-cols-[250px_minmax(0,1fr)]">
+              <div className="rm-seller-review-layout grid min-w-0 gap-4 sm:gap-5 xl:grid-cols-[250px_minmax(0,1fr)]">
                 <div className="space-y-4">
                   <div className="rm-panel bg-[var(--rm-surface-muted)] p-4"><div className="text-center"><p className="text-3xl font-extrabold text-[var(--rm-coral-dark)]">{seller.reviewCount > 0 ? seller.averageRating.toFixed(1) : "—"}</p><div className="mt-2"><RatingStars rating={seller.averageRating} size={17} /></div><p className="mt-2 text-[10px] text-[var(--rm-muted)]">{seller.reviewCount} {seller.reviewCount === 1 ? "review" : "reviews"}</p></div>
                     <div className="mt-5 space-y-2">{([5, 4, 3, 2, 1] as const).map((rating) => { const count = ratingBreakdown[rating], percent = seller.reviewCount > 0 ? Math.min(100, Math.round((count / seller.reviewCount) * 100)) : 0; return <div key={rating} className="flex items-center gap-2"><span className="w-3 text-right text-[10px] font-bold text-[var(--rm-muted)]">{rating}</span><Star size={11} className="fill-[#FFB300] text-[#FFB300]" /><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--rm-border-strong)]"><div className="h-full rounded-full bg-[var(--rm-coral)]" style={{ width: `${percent}%` }} /></div><span className="w-6 text-right text-[9px] text-[var(--rm-muted)]">{count}</span></div>; })}</div>
@@ -731,24 +731,25 @@ function SellerPageContent({ id }: { id: string }) {
                 </div>
               </div>
             </section>
+            <section id="seller-about" className="rm-seller-about rm-panel scroll-mt-24 min-w-0 p-4 sm:scroll-mt-28 sm:p-5">
+              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--rm-coral-dark)]">Store information</p>
+              <h2 className="mt-1 text-sm font-extrabold text-[var(--rm-ink)]">About {seller.name}</h2>
+              <p className="mt-3 whitespace-pre-line text-[11px] leading-6 text-[var(--rm-text)]">{seller.description || "Explore products from this local business. Contact ReMarket for help confirming current offers and availability."}</p>
+              {(seller.businessCategories.length > 0 || seller.categories.length > 0) && <div className="mt-4 border-t border-[var(--rm-border)] pt-3"><p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-subtle)]">Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{seller.businessCategories.length > 0 ? seller.businessCategories.map((category) => <Link key={category.id ?? categoryLabel(category)} href={categoryHref(category)} className="rounded-md px-2.5 py-1.5 text-[9px] font-bold text-[var(--rm-text)] transition hover:ring-1 hover:ring-[var(--rm-coral)]" style={{ backgroundColor: getCategoryColor(category.name) }}>{categoryLabel(category)}</Link>) : seller.categories.map((category) => <span key={category} className="rounded-md px-2.5 py-1.5 text-[9px] font-bold text-[var(--rm-text)]" style={{ backgroundColor: getCategoryColor(category) }}>{category}</span>)}</div></div>}
+            </section>
           </div>
 
-          <aside className="order-2 min-w-0 space-y-3 sm:space-y-4 lg:order-none">
-            <section id="seller-contact" className="rm-panel scroll-mt-24 min-w-0 p-3.5 sm:scroll-mt-28 sm:p-5 lg:sticky lg:top-[130px]">
+          <aside className="rm-seller-contact-wrap min-w-0">
+            <section id="seller-contact" className="rm-seller-contact-panel rm-panel scroll-mt-24 min-w-0 p-4 sm:scroll-mt-28 sm:p-5">
               <div className="flex items-center gap-2.5 border-b border-[var(--rm-border)] pb-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]"><MessageCircle size={17} /></div><div><h2 className="text-sm font-extrabold text-[var(--rm-ink)]">Contact ReMarket</h2><p className="mt-0.5 text-[10px] text-[var(--rm-muted)]">Official ReMarket contact numbers shared across business pages</p></div></div>
-              <div className="mt-3 space-y-2">{seller.publicContacts.length > 0 ? seller.publicContacts.map((contact) => <div key={contact.id} className="rounded-xl border border-[var(--rm-border)] bg-white p-3"><p className="text-[10px] font-bold text-[var(--rm-muted)]">{contact.label}</p><a href={`tel:${contact.phone}`} onClick={() => trackContact("PHONE")} className="mt-1 inline-flex min-h-9 items-center gap-2 text-sm font-extrabold text-[var(--rm-coral-dark)] hover:underline"><Phone size={14} />{contact.phone}</a>{contact.whatsappEnabled && <a href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer" onClick={() => trackContact("WHATSAPP")} className="mt-2 flex min-h-9 items-center gap-2 rounded-lg bg-[var(--rm-green-bg)] px-3 text-xs font-bold text-[var(--rm-green)]"><MessageCircle size={14} />WhatsApp</a>}</div>) : <p className="rounded-lg bg-[var(--rm-surface-muted)] px-3 py-3 text-[10px] leading-5 text-[var(--rm-muted)]">ReMarket has not configured any public contact numbers yet.</p>}
+              <div className="rm-seller-contact-list mt-3 space-y-2">{seller.publicContacts.length > 0 ? seller.publicContacts.map((contact) => <div key={contact.id} className="rm-seller-contact-item rounded-xl border border-[var(--rm-border)] bg-white p-3"><p className="text-[10px] font-bold text-[var(--rm-muted)]">{contact.label}</p><a href={`tel:${contact.phone}`} onClick={() => trackContact("PHONE")} className="mt-1 inline-flex min-h-9 items-center gap-2 text-sm font-extrabold text-[var(--rm-coral-dark)] hover:underline"><Phone size={14} />{contact.phone}</a>{contact.whatsappEnabled && <a href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer" onClick={() => trackContact("WHATSAPP")} className="mt-2 flex min-h-9 items-center gap-2 rounded-lg bg-[var(--rm-green-bg)] px-3 text-xs font-bold text-[var(--rm-green)]"><MessageCircle size={14} />WhatsApp</a>}</div>) : <p className="rounded-lg bg-[var(--rm-surface-muted)] px-3 py-3 text-[10px] leading-5 text-[var(--rm-muted)]">ReMarket has not configured any public contact numbers yet.</p>}
                 {directionsUrl !== "#" && <button type="button" onClick={openDirections} disabled={directionsLoading} className="rm-button rm-button-secondary w-full justify-between text-left disabled:opacity-60"><span className="flex items-center gap-2"><MapPin size={14} />{directionsLoading ? "Opening directions..." : "Get directions"}</span><ExternalLink size={12} /></button>}
               </div>
               {(seller.location?.area || seller.location?.address || seller.location?.street) && <div className="mt-4 rounded-lg bg-[var(--rm-surface-muted)] p-3"><p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-subtle)]">Business location</p><p className="mt-1.5 flex items-start gap-2 text-[10px] font-semibold leading-5 text-[var(--rm-text)]"><MapPin size={13} className="mt-0.5 shrink-0 text-[var(--rm-coral)]" /><span>{[seller.location?.area, seller.location?.street, seller.location?.address].filter(Boolean).join(" · ")}</span></p></div>}
               <p className="mt-3 text-[9px] leading-4 text-[var(--rm-muted)]">Public phone numbers are managed and approved by ReMarket administrators.</p>
             </section>
 
-            <section id="seller-about" className="rm-panel scroll-mt-24 min-w-0 p-3.5 sm:scroll-mt-28 sm:p-5">
-              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--rm-coral-dark)]">Store information</p>
-              <h2 className="mt-1 text-sm font-extrabold text-[var(--rm-ink)]">About {seller.name}</h2>
-              <p className="mt-3 whitespace-pre-line text-[11px] leading-6 text-[var(--rm-text)]">{seller.description || "Explore products from this local business. Contact ReMarket for help confirming current offers and availability."}</p>
-              {(seller.businessCategories.length > 0 || seller.categories.length > 0) && <div className="mt-4 border-t border-[var(--rm-border)] pt-3"><p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-subtle)]">Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{seller.businessCategories.length > 0 ? seller.businessCategories.map((category) => <Link key={category.id ?? categoryLabel(category)} href={categoryHref(category)} className="rounded-md px-2.5 py-1.5 text-[9px] font-bold text-[var(--rm-text)] transition hover:ring-1 hover:ring-[var(--rm-coral)]" style={{ backgroundColor: getCategoryColor(category.name) }}>{categoryLabel(category)}</Link>) : seller.categories.map((category) => <span key={category} className="rounded-md px-2.5 py-1.5 text-[9px] font-bold text-[var(--rm-text)]" style={{ backgroundColor: getCategoryColor(category) }}>{category}</span>)}</div></div>}
-            </section>
+
           </aside>
         </div>
       </div>
