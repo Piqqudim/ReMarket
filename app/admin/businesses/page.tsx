@@ -21,6 +21,7 @@ import {
   MapPin,
   Megaphone,
   Package,
+  Phone,
   PackagePlus,
   Plus,
   RefreshCw,
@@ -102,6 +103,7 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   { label: "Overview", href: "/admin", icon: LayoutDashboard },
   { label: "Businesses", href: "/admin/businesses", icon: Store },
+  { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
   { label: "Requests", href: "/admin/requests", icon: Users },
   { label: "Categories", href: "/admin/categories", icon: Building2 },

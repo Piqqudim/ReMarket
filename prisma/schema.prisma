@@ -412,6 +412,9 @@ model User {
    */
   business Business?
 
+  adminBusinessContactsCreated AdminBusinessContact[] @relation("AdminBusinessContactCreatedBy")
+  adminPublicContactsCreated AdminPublicContact[] @relation("AdminPublicContactCreatedBy")
+
   /**
    * DELETED PRODUCTS AND SERVICES
    */
@@ -649,6 +652,51 @@ model BusinessSocialLink {
   @@index([businessId, platform])
 }
 
+
+/**
+ * Public phone contacts managed exclusively by ReMarket administrators.
+ * Legacy Business.phone and BusinessSocialLink data remains private/internal.
+ */
+model AdminBusinessContact {
+  id              String   @id @default(cuid())
+  businessId      String
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  label           String
+  phone           String
+  whatsappEnabled Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  createdById     String
+  createdBy       User     @relation("AdminBusinessContactCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([businessId, isActive, sortOrder])
+  @@index([createdById, createdAt])
+}
+
+
+/**
+ * Global ReMarket public contact numbers managed by administrators.
+ * Every public business storefront and product detail uses this same contact set.
+ * Legacy AdminBusinessContact rows remain stored separately for migration history.
+ */
+model AdminPublicContact {
+  id              String   @id @default(cuid())
+  label           String
+  phone           String
+  whatsappEnabled Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  createdById     String
+  createdBy       User     @relation("AdminPublicContactCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@index([createdById, createdAt])
+}
+
 /**
  * ============================================================
  * CATEGORIES
@@ -744,6 +792,8 @@ model Business {
   services Service[]
 
   socialLinks BusinessSocialLink[]
+
+  publicContacts AdminBusinessContact[]
 
   matches Match[]
 

@@ -259,16 +259,6 @@ export async function GET(
             },
           },
 
-          /*
-           * Keep only the fields used for public
-           * business contact links.
-           */
-          socialLinks: {
-            select: {
-              platform: true,
-              handle: true,
-            },
-          },
         },
       });
 
@@ -316,7 +306,6 @@ export async function GET(
      * - categories
      * - products
      * - productCount
-     * - socialLinks
      *
      * Do not include exact latitude/longitude.
      */
@@ -374,8 +363,6 @@ export async function GET(
             productCount:
               business._count.products,
 
-            socialLinks:
-              business.socialLinks,
           };
         }
       );

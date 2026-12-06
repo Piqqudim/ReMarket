@@ -69,6 +69,7 @@ function getSafeCallbackUrl(value: string | null): string {
 
 type SignupResponse = {
   error?: unknown;
+  verificationEmailSent?: unknown;
 };
 
 function SellerSignupContent() {
@@ -182,12 +183,16 @@ function SellerSignupContent() {
 
       signupSucceeded = true;
       setCompleted(true);
+      const emailAccepted = data?.verificationEmailSent === true;
       setSuccess(
-        "Your seller account has been created. Check your email and verify your address before signing in."
+        emailAccepted
+          ? "Your seller account has been created. ReMarket accepted the verification email request. Check your inbox and spam folder."
+          : "Your seller account has been created, but ReMarket could not send the verification email. You can request another link on the next page."
       );
 
       redirectTimer.current = window.setTimeout(() => {
-        router.push(`/verify-email?email=${encodeURIComponent(cleanEmail)}&role=SELLER`);
+        const emailStatus = emailAccepted ? "accepted" : "failed";
+        router.push(`/verify-email?email=${encodeURIComponent(cleanEmail)}&role=SELLER&emailStatus=${emailStatus}`);
       }, 800);
     } catch (signupError) {
       console.error("Seller signup error:", signupError);

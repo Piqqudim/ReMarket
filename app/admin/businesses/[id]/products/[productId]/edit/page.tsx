@@ -20,6 +20,7 @@ import {
   Loader2,
   Megaphone,
   Package,
+  Phone,
   Save,
   ShieldCheck,
   Sparkles,
@@ -91,6 +92,7 @@ type AdminNavItem = {
 const ADMIN_NAV: AdminNavItem[] = [
   { label: "Overview", href: "/admin", icon: LayoutDashboard },
   { label: "Businesses", href: "/admin/businesses", icon: Store },
+  { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
   { label: "Requests", href: "/admin/requests", icon: ClipboardList },
   { label: "Content", href: "/admin/content", icon: Megaphone },

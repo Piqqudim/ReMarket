@@ -27,15 +27,12 @@ import {
   Loader2,
   MapPin,
   Megaphone,
-  MessageCircle,
   Package,
   Phone,
-  Plus,
   Rocket,
   ShieldCheck,
   Sparkles,
   Store,
-  Trash2,
   X,
 } from "lucide-react";
 
@@ -52,16 +49,10 @@ type Category = ReMarketCategory;
 type Availability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 type BusinessStatus = "ACTIVE" | "INACTIVE" | "PENDING";
 type VerificationStatus = "VERIFIED" | "UNVERIFIED";
-type SocialPlatform = "WHATSAPP" | "INSTAGRAM" | "TIKTOK" | "FACEBOOK" | "PHONE" | "DIRECTIONS";
-
-type SocialLinkInput = {
-  platform: SocialPlatform;
-  handle: string;
-};
-
 const ADMIN_NAV = [
   { label: "Overview", href: "/admin", icon: LayoutDashboard },
   { label: "Businesses", href: "/admin/businesses", icon: Store },
+  { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
   { label: "Requests", href: "/admin/requests", icon: FileText },
   { label: "Content studio", href: "/admin/content", icon: Megaphone },
@@ -112,7 +103,6 @@ export default function NewBusinessPage() {
   const [houseNumber, setHouseNumber] = useState("");
   const [street, setStreet] = useState("");
   const [city, setCity] = useState("");
-  const [phone, setPhone] = useState("");
   const [priceMin, setPriceMin] = useState("");
   const [priceMax, setPriceMax] = useState("");
   const [availability, setAvailability] = useState<Availability>("ASK_SELLER");
@@ -122,7 +112,6 @@ export default function NewBusinessPage() {
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [usingCategoryFallback, setUsingCategoryFallback] = useState(true);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
-  const [socialLinks, setSocialLinks] = useState<SocialLinkInput[]>([]);
   const [loadingCategories, setLoadingCategories] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -167,9 +156,9 @@ export default function NewBusinessPage() {
   const composedAddress = useMemo(() => [houseNumber.trim(), street.trim(), area.trim(), city.trim(), DEFAULT_COUNTRY].filter(Boolean).join(", "), [houseNumber, street, area, city]);
   const chosenCategories = useMemo(() => categories.filter((category) => selectedCategoryIds.includes(category.id)), [categories, selectedCategoryIds]);
   const completion = useMemo(() => {
-    const checks = [Boolean(name.trim()), Boolean(street.trim()), Boolean(area.trim()), Boolean(city.trim()), Boolean(description.trim()), Boolean(imageUrl.trim()), selectedCategoryIds.length > 0, Boolean(phone.trim())];
+    const checks = [Boolean(name.trim()), Boolean(street.trim()), Boolean(area.trim()), Boolean(city.trim()), Boolean(description.trim()), Boolean(imageUrl.trim()), selectedCategoryIds.length > 0];
     return Math.round((checks.filter(Boolean).length / checks.length) * 100);
-  }, [name, street, area, city, description, imageUrl, selectedCategoryIds, phone]);
+  }, [name, street, area, city, description, imageUrl, selectedCategoryIds]);
 
   function toggleCategory(categoryId: string) {
     if (usingCategoryFallback) {
@@ -178,22 +167,6 @@ export default function NewBusinessPage() {
     }
     setError("");
     setSelectedCategoryIds((current) => current.includes(categoryId) ? current.filter((id) => id !== categoryId) : [...current, categoryId]);
-  }
-
-  function addSocialLink() {
-    setSocialLinks((current) => [...current, { platform: "WHATSAPP", handle: "" }]);
-  }
-
-  function updateSocialLink(index: number, field: "platform" | "handle", value: string) {
-    setSocialLinks((current) => current.map((link, linkIndex) => {
-      if (linkIndex !== index) return link;
-      if (field === "platform") return { ...link, platform: value as SocialPlatform };
-      return { ...link, handle: value };
-    }));
-  }
-
-  function removeSocialLink(index: number) {
-    setSocialLinks((current) => current.filter((_, linkIndex) => linkIndex !== index));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -231,7 +204,6 @@ export default function NewBusinessPage() {
           area: trimmedArea,
           city: trimmedCity,
           address,
-          phone: phone.trim() || null,
           priceMin: parsedPriceMin,
           priceMax: parsedPriceMax,
           availability,
@@ -239,7 +211,6 @@ export default function NewBusinessPage() {
           verification,
           imageUrl: imageUrl.trim() || null,
           categoryIds,
-          socialLinks: socialLinks.map((link) => ({ platform: link.platform, handle: link.handle.trim() })).filter((link) => link.handle),
         }),
       });
       const data: unknown = await response.json();
@@ -390,11 +361,10 @@ export default function NewBusinessPage() {
                   </div>
                 </section>
 
-                {/* CONTACT AND PRICING */}
-                <section id="contact" className="scroll-mt-36 overflow-visible rounded-[22px] border border-[#E7DFD6] bg-[#FFFDFC] shadow-[0_4px_20px_rgba(62,49,38,0.025)]">
-                  <div className="border-b border-[#EEE7DF] px-4 py-5 sm:px-6"><SectionHeading number="05" title="Contact and pricing" subtitle="Give buyers a way to ask questions and a helpful starting point for prices." icon={MessageCircle} /></div>
+                {/* PRICE GUIDE */}
+                <section id="price-guide" className="scroll-mt-36 overflow-visible rounded-[22px] border border-[#E7DFD6] bg-[#FFFDFC] shadow-[0_4px_20px_rgba(62,49,38,0.025)]">
+                  <div className="border-b border-[#EEE7DF] px-4 py-5 sm:px-6"><SectionHeading number="05" title="Price guide" subtitle="Add a helpful starting price range when it applies to this business." icon={Package} /></div>
                   <div className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:grid-cols-3 sm:p-6">
-                    <Field className="sm:col-span-3"><label className={LABEL_CLASS}>Business phone number</label><div className="relative"><Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A8F84]" /><input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="e.g. 0803 000 0000" inputMode="tel" className={`${INPUT_CLASS} pl-10`} /></div></Field>
                     <Field><label className={LABEL_CLASS}>Lowest price (₦)</label><input value={priceMin} onChange={(event) => setPriceMin(event.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder="Optional" className={INPUT_CLASS} /></Field>
                     <Field><label className={LABEL_CLASS}>Highest price (₦)</label><input value={priceMax} onChange={(event) => setPriceMax(event.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder="Optional" className={INPUT_CLASS} /></Field>
                     <div className="flex min-w-0 flex-col justify-end rounded-xl bg-[#F8F4EE] px-3.5 py-3"><span className="text-[10px] font-bold uppercase tracking-wide text-[#968A7E]">Price preview</span><span className="mt-1 break-words text-sm font-black text-[#293540]">{pricePreview}</span></div>
@@ -412,11 +382,7 @@ export default function NewBusinessPage() {
                   </div>
                 </section>
 
-                {/* SOCIAL LINKS */}
-                <section id="social" className="scroll-mt-36 overflow-visible rounded-[22px] border border-[#E7DFD6] bg-[#FFFDFC] shadow-[0_4px_20px_rgba(62,49,38,0.025)]">
-                  <div className="flex flex-col gap-4 border-b border-[#EEE7DF] px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6"><SectionHeading number="07" title="Social and contact links" subtitle="Optional ways for buyers to connect directly with this business." icon={Globe2} /><button type="button" onClick={addSocialLink} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-[#E7DFD6] bg-white px-3.5 text-xs font-bold text-[#5F675F] transition hover:border-[#F2B6A4] hover:bg-[#FFF8F4] hover:text-[#A83B24]"><Plus className="h-4 w-4" /> Add a link</button></div>
-                  <div className="space-y-3 p-4 sm:p-6">{socialLinks.length === 0 ? <div className="rounded-2xl border border-dashed border-[#DDD4C9] bg-[#FAF7F2] px-4 py-7 text-center"><div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#A48E7D] shadow-sm"><Globe2 className="h-5 w-5" /></div><p className="mt-3 text-xs font-bold text-[#5F675F]">No extra links added</p><p className="mt-1 text-[11px] text-[#968A7E]">Add WhatsApp, Instagram, TikTok, Facebook, phone or directions.</p></div> : socialLinks.map((link, index) => <div key={index} className="grid min-w-0 grid-cols-1 gap-2 rounded-xl border border-[#E7DFD6] bg-[#FAF7F2] p-3 sm:grid-cols-[170px_minmax(0,1fr)_auto] sm:items-center"><div className="relative min-w-0"><select aria-label={`Platform for link ${index + 1}`} value={link.platform} onChange={(event) => updateSocialLink(index, "platform", event.target.value as SocialPlatform)} className="h-11 w-full appearance-none rounded-xl border border-[#E7E0D8] bg-white px-3 pr-9 text-xs font-semibold text-[#4E5A63] outline-none focus:border-[#FF7657]"><option value="WHATSAPP">WhatsApp</option><option value="INSTAGRAM">Instagram</option><option value="TIKTOK">TikTok</option><option value="FACEBOOK">Facebook</option><option value="PHONE">Phone</option><option value="DIRECTIONS">Directions</option></select><ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#978C81]" /></div><input aria-label={`Link value ${index + 1}`} value={link.handle} onChange={(event) => updateSocialLink(index, "handle", event.target.value)} placeholder="Handle, phone number or URL" className="h-11 min-w-0 rounded-xl border border-[#E7E0D8] bg-white px-3 text-xs outline-none focus:border-[#FF7657]" /><button type="button" onClick={() => removeSocialLink(index)} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold text-[#A34A36] transition hover:bg-[#FFF0E9] sm:h-11" aria-label={`Remove link ${index + 1}`}><Trash2 className="h-3.5 w-3.5" /><span className="sm:hidden">Remove link</span></button></div>)}</div>
-                </section>
+                <div className="flex items-start gap-3 rounded-2xl border border-[#E6EDE5] bg-[#F3F8F1] p-4 text-[11px] leading-5 text-[#55745D]"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0"/><p><strong className="block text-[#345B40]">Public contact numbers are admin-managed</strong>Manage the public contact numbers once from Admin → Public contacts. The same active numbers appear automatically on every business page and relevant product detail. Seller-submitted phone numbers and social media handles are not displayed publicly.</p></div>
 
                 <div className="flex flex-col-reverse gap-2 border-t border-[#E2D9CF] pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="text-[10px] leading-5 text-[#968A7E]">Review the address and category selections before saving.</p><div className="flex flex-col-reverse gap-2 sm:flex-row"><Link href="/admin/businesses" className="inline-flex h-11 items-center justify-center rounded-xl border border-[#E3DBD1] bg-white px-5 text-xs font-bold text-[#6C655D] transition hover:bg-[#F8F3ED]">Cancel</Link><button type="submit" disabled={saving} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#FF5A36] px-5 text-xs font-extrabold text-white shadow-[0_7px_18px_rgba(255,90,54,0.20)] transition hover:bg-[#E94B29] disabled:cursor-not-allowed disabled:opacity-60">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}{saving ? "Creating listing…" : "Create business"}</button></div></div>
               </div>
@@ -440,10 +406,10 @@ export default function NewBusinessPage() {
                   <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-[0.15em] text-[#A1968A]">Listing checklist</p><h3 className="mt-1 text-sm font-black text-[#202A34]">Make it easier to discover</h3></div><span className="text-lg font-black tabular-nums text-[#B84228]">{completion}%</span></div>
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#F0E9E1]"><div className="h-full rounded-full bg-[#FF7657] transition-all duration-300" style={{ width: `${completion}%` }} /></div>
                   <div className="mt-4 space-y-3">
-                    {[{ label: "Business name", ok: Boolean(name.trim()) }, { label: "Street address", ok: Boolean(street.trim() && area.trim() && city.trim()) }, { label: "Description", ok: Boolean(description.trim()) }, { label: "Business image", ok: Boolean(imageUrl.trim()) }, { label: "At least one category", ok: selectedCategoryIds.length > 0 }, { label: "Contact phone", ok: Boolean(phone.trim()) }].map((item) => <div key={item.label} className="flex items-center gap-2.5"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${item.ok ? "bg-[#E7F7EF] text-[#287A4B]" : "bg-[#F3EEE7] text-[#A1968A]"}`}>{item.ok ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}</span><span className={`text-[11px] font-semibold ${item.ok ? "text-[#53615A]" : "text-[#8C8176]"}`}>{item.label}</span></div>)}
+                    {[{ label: "Business name", ok: Boolean(name.trim()) }, { label: "Street address", ok: Boolean(street.trim() && area.trim() && city.trim()) }, { label: "Description", ok: Boolean(description.trim()) }, { label: "Business image", ok: Boolean(imageUrl.trim()) }, { label: "At least one category", ok: selectedCategoryIds.length > 0 }, ].map((item) => <div key={item.label} className="flex items-center gap-2.5"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${item.ok ? "bg-[#E7F7EF] text-[#287A4B]" : "bg-[#F3EEE7] text-[#A1968A]"}`}>{item.ok ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}</span><span className={`text-[11px] font-semibold ${item.ok ? "text-[#53615A]" : "text-[#8C8176]"}`}>{item.label}</span></div>)}
                   </div>
                   {usingCategoryFallback && !loadingCategories && <p className="mt-4 rounded-xl bg-[#FFF8E9] p-3 text-[10px] leading-4 text-[#8A5B15]">Category data is in fallback mode. Reload the page when the category API is available before selecting database categories.</p>}
-                  <div className="mt-4 rounded-xl bg-[#202D37] p-3.5 text-white"><div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-[#FF9B7D]" /><p className="text-[11px] font-extrabold">Small details make a difference</p></div><p className="mt-1.5 text-[10px] leading-4 text-white/60">A precise location, relevant categories and a real image help customers decide whether to contact the business.</p></div>
+                  <div className="mt-4 rounded-xl bg-[#202D37] p-3.5 text-white"><div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-[#FF9B7D]" /><p className="text-[11px] font-extrabold">Small details make a difference</p></div><p className="mt-1.5 text-[10px] leading-4 text-white/60">A precise location, relevant categories and a real image help customers understand this business and its products.</p></div>
                 </section>
               </aside>
             </form>

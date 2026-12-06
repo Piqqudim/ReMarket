@@ -117,8 +117,12 @@ export default function BuyerSignup() {
         return;
       }
 
-      // New accounts must verify their address before signing in.
-      router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}&role=BUYER`);
+      // The API reports provider acceptance, not final inbox delivery.
+      const record = typeof data === "object" && data !== null
+        ? data as Record<string, unknown>
+        : {};
+      const emailStatus = record.verificationEmailSent === true ? "accepted" : "failed";
+      router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}&role=BUYER&emailStatus=${emailStatus}`);
     } catch (signupError) {
       console.error("Buyer signup error:", signupError);
       setError("Something went wrong. Please try again.");

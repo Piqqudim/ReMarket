@@ -24,6 +24,7 @@ import {
   MapPin,
   Megaphone,
   Package,
+  Phone,
   PackagePlus,
   Plus,
   Search,
@@ -64,6 +65,7 @@ type ApiErrorResponse = { error?: string };
 const ADMIN_NAV = [
   { label: "Overview", href: "/admin", icon: LayoutDashboard },
   { label: "Businesses", href: "/admin/businesses", icon: Store },
+  { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
   { label: "Requests", href: "/admin/requests", icon: ClipboardList },
   { label: "Content", href: "/admin/content", icon: Megaphone },

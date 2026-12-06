@@ -59,26 +59,6 @@ function getDisplayOriginalPrice(
     : null;
 }
 
-function normalizeNigerianPhone(value: string): string {
-  let clean = value.trim().replace(/[^\d+]/g, "");
-  if (!clean) return "";
-  if (clean.startsWith("00")) clean = clean.slice(2);
-  if (clean.startsWith("+")) clean = clean.slice(1);
-  if (clean.startsWith("234")) return `+${clean}`;
-  if (clean.startsWith("0")) return `+234${clean.slice(1)}`;
-  return `+234${clean}`;
-}
-
-function normalizeSocialHandle(platform: string, handle: string): string {
-  const clean = handle.trim();
-  if (!clean) return "";
-  if (platform === "PHONE" || platform === "WHATSAPP") {
-    if (clean.startsWith("http://") || clean.startsWith("https://")) return clean;
-    return normalizeNigerianPhone(clean);
-  }
-  return clean;
-}
-
 type CategorySummary = {
   id: string;
   name: string;
@@ -288,7 +268,6 @@ export async function GET(
             ownerName: true,
             description: true,
             imageUrl: true,
-            phone: true,
             availability: true,
             verification: true,
             showContactInfo: true,
@@ -327,9 +306,6 @@ export async function GET(
                 },
               },
             },
-            socialLinks: {
-              select: { id: true, platform: true, handle: true },
-            },
           },
         },
       },
@@ -339,29 +315,14 @@ export async function GET(
       return jsonError("Product not found.", 404, rateLimit.headers);
     }
 
-    const seller = product.business;
-    const showContactInfo = seller.showContactInfo === true;
-    const socialLinks = showContactInfo
-      ? seller.socialLinks
-          .map((link) => ({
-            id: link.id,
-            platform: link.platform,
-            handle: normalizeSocialHandle(link.platform, link.handle),
-          }))
-          .filter((link) => Boolean(link.handle))
-      : [];
+    // A single admin-managed public contact list is shared by all sellers and products.
+    const publicContacts = await prisma.adminPublicContact.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true, label: true, phone: true, whatsappEnabled: true },
+    });
 
-    if (
-      showContactInfo &&
-      seller.phone &&
-      !socialLinks.some((link) => link.platform === "PHONE")
-    ) {
-      socialLinks.push({
-        id: `legacy-phone-${seller.id}`,
-        platform: "PHONE",
-        handle: normalizeNigerianPhone(seller.phone),
-      });
-    }
+    const seller = product.business;
 
     const businessCategories = seller.categories
       .map((item) => formatCategory(item.category))
@@ -476,22 +437,26 @@ export async function GET(
         availability: seller.availability,
         verification: seller.verification,
         verified: seller.verification === "VERIFIED",
-        showContactInfo,
         location: seller.location
           ? {
               id: seller.location.id,
               area: seller.location.area,
-              ...(showContactInfo ? {
+              ...(seller.showContactInfo ? {
                 street: seller.location.street,
                 address: seller.location.address,
               } : {}),
               verification: seller.location.verification,
             }
           : null,
+        publicContacts: publicContacts.map((contact) => ({
+          id: contact.id,
+          label: contact.label,
+          phone: contact.phone,
+          whatsappEnabled: contact.whatsappEnabled,
+        })),
         categories: sellerCategories,
         businessCategories,
         category: sellerCategories[0]?.name ?? "Uncategorised",
-        socialLinks,
       },
     };
 

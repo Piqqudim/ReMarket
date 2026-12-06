@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const noStore = { "Cache-Control": "no-store, max-age=0" };
-const genericMessage = "If an unverified ReMarket account uses that address, a verification email will be sent.";
+const genericMessage = "If an unverified ReMarket account uses that address, the verification request has been processed. You may need to wait before requesting another message.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -51,11 +51,19 @@ export async function POST(request: NextRequest) {
           await issueAccountSecurityToken({ userId: user.id, email: user.email, name: user.name, type: "EMAIL_VERIFICATION" });
         } catch (emailError) {
           console.error("EMAIL_VERIFICATION_RESEND_ERROR:", emailError);
+          return NextResponse.json(
+            { error: "We could not send the verification email. Please try again later." },
+            { status: 503, headers: { ...noStore, "Retry-After": "60" } },
+          );
         }
       }
     }
   } catch (error) {
     console.error("EMAIL_VERIFICATION_RESEND_LOOKUP_ERROR:", error);
+    return NextResponse.json(
+      { error: "We could not process the verification request. Please try again later." },
+      { status: 503, headers: { ...noStore, "Retry-After": "60" } },
+    );
   }
 
   return NextResponse.json({ message: genericMessage }, { status: 200, headers: noStore });

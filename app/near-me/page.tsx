@@ -47,11 +47,6 @@ type Business = {
         };
     }[];
     products: Product[];
-    socialLinks: {
-        id: string;
-        platform: string;
-        handle: string;
-    }[];
     distanceKm: number | null;
     ranking?: NearMeRanking;
     rankingLabel?: NearMeRankingLabel;

@@ -38,24 +38,24 @@ export async function issueAccountSecurityToken(input: {
   const expiresAt = new Date(now.getTime() + ttl);
   const tokenType = input.type as AccountSecurityTokenType;
 
-  // Invalidate previous outstanding tokens of this type, but retain their
-  // hashes and timestamps so abuse/rate-limit checks can still inspect them.
-  await prisma.$transaction(async (tx) => {
-    await tx.accountSecurityToken.updateMany({
-      where: { userId: input.userId, type: tokenType, consumedAt: null },
-      data: { consumedAt: now },
-    });
-    await tx.accountSecurityToken.create({
-      data: { userId: input.userId, type: tokenType, tokenHash, expiresAt },
-    });
-  });
-
   const path = input.type === "EMAIL_VERIFICATION"
     ? `/verify-email?token=${encodeURIComponent(token)}`
     : `/reset-password?token=${encodeURIComponent(token)}`;
-  // Validate the configured absolute app URL before issuing the email link.
-  // sendNotificationEmail resolves the same safe relative path for delivery.
+
+  // Validate all locally-checkable delivery configuration before writing a
+  // token. This avoids invalidating an existing link when the deployment is
+  // missing its sender or application URL configuration.
   getAppBaseUrl();
+  if (!process.env.RESEND_API_KEY?.trim() || !process.env.EMAIL_FROM?.trim()) {
+    throw new Error("Email delivery is not configured. Set RESEND_API_KEY and EMAIL_FROM.");
+  }
+
+  // Store the new token without consuming older live tokens yet. If Resend
+  // rejects the message, the new token is consumed and any previous valid
+  // link remains usable.
+  await prisma.accountSecurityToken.create({
+    data: { userId: input.userId, type: tokenType, tokenHash, expiresAt },
+  });
   const isVerification = input.type === "EMAIL_VERIFICATION";
   const subject = isVerification ? "Verify your ReMarket email address" : "Reset your ReMarket password";
   const greeting = input.name?.trim() ? `Hello ${input.name.trim()},` : "Hello,";
@@ -63,12 +63,42 @@ export async function issueAccountSecurityToken(input: {
     ? `${greeting}\n\nConfirm that you can access this email address by opening the verification link below. This link expires in 24 hours and can only be used once.\n\nIf you did not create a ReMarket account, you can ignore this email.`
     : `${greeting}\n\nA request was made to reset your ReMarket password. Use the link below within 60 minutes. The link can only be used once.\n\nIf you did not request a password reset, ignore this email and your password will remain unchanged.`;
 
-  await sendNotificationEmail({
-    to: input.email,
-    title: subject,
-    message,
-    href: path,
-    idempotencyKey: `account-security:${input.type}:${input.userId}:${tokenHash}`,
+  try {
+    await sendNotificationEmail({
+      to: input.email,
+      title: subject,
+      message,
+      href: path,
+      idempotencyKey: `account-security:${input.type}:${input.userId}:${tokenHash}`,
+    });
+  } catch (error) {
+    // Do not leave a usable token in the database when the email provider
+    // rejects the message. Previous unexpired tokens remain untouched.
+    await prisma.accountSecurityToken.updateMany({
+      where: { tokenHash, consumedAt: null },
+      data: { consumedAt: new Date() },
+    }).catch((cleanupError) => {
+      console.error("ACCOUNT_SECURITY_TOKEN_CLEANUP_ERROR:", cleanupError);
+    });
+    throw error;
+  }
+
+  // Only after the provider accepts the new message do we invalidate older
+  // tokens of the same type. The raw token is never stored in the database.
+  await prisma.accountSecurityToken.updateMany({
+    where: {
+      userId: input.userId,
+      type: tokenType,
+      consumedAt: null,
+      tokenHash: { not: tokenHash },
+    },
+    data: { consumedAt: new Date() },
+  }).catch((error) => {
+    // The newly sent token remains valid. Older tokens may remain valid too,
+    // but confirmation consumes every outstanding token for that account.
+    // Do not report a provider-accepted message as a delivery failure solely
+    // because this best-effort cleanup failed.
+    console.error("ACCOUNT_SECURITY_OLD_TOKEN_CLEANUP_ERROR:", error);
   });
 
   return { expiresAt };

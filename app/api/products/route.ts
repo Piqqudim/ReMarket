@@ -76,7 +76,6 @@ const productSelect = {
       ownerName: true,
       description: true,
       imageUrl: true,
-      phone: true,
       availability: true,
       verification: true,
       showContactInfo: true,
@@ -115,13 +114,6 @@ const productSelect = {
               },
             },
           },
-        },
-      },
-      socialLinks: {
-        select: {
-          id: true,
-          platform: true,
-          handle: true,
         },
       },
     },
@@ -538,28 +530,6 @@ function toMoneyNumber(value: unknown): number | null {
   return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
-function normalizeNigerianPhone(value: string): string {
-  let phone = value.trim().replace(/[^\d+]/g, "");
-  if (!phone) return "";
-  if (phone.startsWith("00")) phone = phone.slice(2);
-  if (phone.startsWith("+")) phone = phone.slice(1);
-  if (phone.startsWith("234")) return `+${phone}`;
-  if (phone.startsWith("0")) return `+234${phone.slice(1)}`;
-  return `+234${phone}`;
-}
-
-function normalizeSocialHandle(platform: string, handle: string): string {
-  const cleanHandle = handle.trim();
-  if (!cleanHandle) return "";
-  if (platform === "PHONE" || platform === "WHATSAPP") {
-    if (cleanHandle.startsWith("http://") || cleanHandle.startsWith("https://")) {
-      return cleanHandle;
-    }
-    return normalizeNigerianPhone(cleanHandle);
-  }
-  return cleanHandle;
-}
-
 type CategoryPayload = {
   id: string;
   name: string;
@@ -629,24 +599,6 @@ function formatBusinessCategory(
 }
 
 function formatSeller(business: ProductRecord["business"]) {
-  const socialLinks = business.showContactInfo
-    ? business.socialLinks
-        .map((link) => ({
-          id: link.id,
-          platform: link.platform,
-          handle: normalizeSocialHandle(link.platform, link.handle),
-        }))
-        .filter((link) => Boolean(link.handle))
-    : [];
-
-  if (business.showContactInfo && business.phone && !socialLinks.some((link) => link.platform === "PHONE")) {
-    socialLinks.push({
-      id: `legacy-phone-${business.id}`,
-      platform: "PHONE",
-      handle: normalizeNigerianPhone(business.phone),
-    });
-  }
-
   const businessCategories = business.categories
     .map((item) => formatBusinessCategory(item.category))
     .filter((category): category is CategoryPayload => category !== null);
@@ -661,13 +613,14 @@ function formatSeller(business: ProductRecord["business"]) {
     availability: business.availability,
     verification: business.verification,
     verified: business.verification === VerificationStatus.VERIFIED,
-    showContactInfo: business.showContactInfo === true,
     location: business.location
       ? {
           id: business.location.id,
           area: business.location.area,
-          street: business.location.street,
-          address: business.location.address,
+          ...(business.showContactInfo ? {
+            street: business.location.street,
+            address: business.location.address,
+          } : {}),
           state: business.location.state,
           lga: business.location.lga,
           verification: business.location.verification,
@@ -676,7 +629,6 @@ function formatSeller(business: ProductRecord["business"]) {
     categories: categoryNames,
     category: categoryNames[0] ?? "Uncategorised",
     businessCategories,
-    socialLinks,
   };
 }
 

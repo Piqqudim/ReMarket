@@ -17,33 +17,6 @@ function getResponseHeaders(rateLimitHeaders: Headers): Headers {
   return headers;
 }
 
-function normalizeNigerianPhone(value: string): string {
-  let clean = value.trim().replace(/[^\d+]/g, "");
-
-  if (!clean) return "";
-  if (clean.startsWith("00")) clean = clean.slice(2);
-  if (clean.startsWith("+")) clean = clean.slice(1);
-  if (clean.startsWith("234")) return `+${clean}`;
-  if (clean.startsWith("0")) return `+234${clean.slice(1)}`;
-
-  return `+234${clean}`;
-}
-
-function normalizeSocialHandle(platform: string, handle: string): string {
-  const clean = handle.trim();
-  if (!clean) return "";
-
-  if (platform === "WHATSAPP" || platform === "PHONE") {
-    if (clean.startsWith("http://") || clean.startsWith("https://")) {
-      return clean;
-    }
-
-    return normalizeNigerianPhone(clean);
-  }
-
-  return clean;
-}
-
 function getValidOriginalPrice(
   price: number | null,
   originalPrice: number | null,
@@ -152,8 +125,6 @@ export async function GET(
         imageUrl: true,
         availability: true,
         verification: true,
-        phone: true,
-        showContactInfo: true,
 
         location: {
           select: {
@@ -262,13 +233,6 @@ export async function GET(
           },
         },
 
-        socialLinks: {
-          select: {
-            id: true,
-            platform: true,
-            handle: true,
-          },
-        },
       },
     });
 
@@ -281,6 +245,13 @@ export async function GET(
         },
       );
     }
+
+    // The same administrator-managed contacts are shown on every business page.
+    const publicContacts = await prisma.adminPublicContact.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true, label: true, phone: true, whatsappEnabled: true },
+    });
 
     const reviewSummary = await prisma.businessReview.aggregate({
       where: {
@@ -304,34 +275,6 @@ export async function GET(
       reviewCount > 0 && reviewSummary._avg.rating !== null
         ? Number(reviewSummary._avg.rating.toFixed(1))
         : 0;
-
-    const formattedSocialLinks: {
-      id: string;
-      platform: string;
-      handle: string;
-    }[] = [];
-
-    if (business.showContactInfo === true) {
-      for (const link of business.socialLinks) {
-        formattedSocialLinks.push({
-          id: link.id,
-          platform: link.platform,
-          handle: normalizeSocialHandle(link.platform, link.handle),
-        });
-      }
-
-      const hasPhoneSocialLink = formattedSocialLinks.some(
-        (link) => link.platform === "PHONE",
-      );
-
-      if (!hasPhoneSocialLink && business.phone) {
-        formattedSocialLinks.push({
-          id: `legacy-phone-${business.id}`,
-          platform: "PHONE",
-          handle: normalizeNigerianPhone(business.phone),
-        });
-      }
-    }
 
     const hasValidCoordinates = Boolean(
       business.location &&
@@ -358,7 +301,6 @@ export async function GET(
       ownerName: business.ownerName,
       description: business.description,
       imageUrl: business.imageUrl,
-      showContactInfo: business.showContactInfo === true,
 
       location: {
         id: business.location?.id ?? null,
@@ -423,7 +365,9 @@ export async function GET(
         };
       }),
 
-      socialLinks: formattedSocialLinks,
+      publicContacts: publicContacts.map((contact) => ({
+        id: contact.id, label: contact.label, phone: contact.phone, whatsappEnabled: contact.whatsappEnabled,
+      })),
     };
 
     return NextResponse.json(

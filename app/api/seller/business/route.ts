@@ -603,6 +603,13 @@ export async function POST(request: Request) {
       );
     }
 
+    if (["phone", "socialLinks"].some((field) => hasOwn(payload, field))) {
+      return NextResponse.json(
+        { error: "Public contact details are managed by ReMarket administrators." },
+        { status: 403, headers: jsonHeaders() },
+      );
+    }
+
     const name = cleanString(payload.name);
     const ownerName = cleanString(payload.ownerName);
     const description = cleanString(payload.description);
@@ -1067,17 +1074,22 @@ export async function PATCH(request: Request) {
       );
     }
 
+    if (["phone", "socialLinks"].some((field) => hasOwn(payload, field))) {
+      return NextResponse.json(
+        { error: "Public contact details are managed by ReMarket administrators." },
+        { status: 403, headers: jsonHeaders() },
+      );
+    }
+
     const supportedPatchFields = new Set([
       "name",
       "ownerName",
       "description",
-      "phone",
       "imageUrl",
       "availability",
       "priceMin",
       "priceMax",
       "categoryIds",
-      "socialLinks",
       "area",
       "address",
       "street",

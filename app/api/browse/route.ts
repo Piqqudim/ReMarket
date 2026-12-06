@@ -429,14 +429,6 @@ export async function GET(request: NextRequest) {
             },
           },
         },
-
-        socialLinks: {
-          select: {
-            id: true,
-            platform: true,
-            handle: true,
-          },
-        },
       },
       orderBy: [
         {
@@ -460,7 +452,6 @@ export async function GET(request: NextRequest) {
       categories: business.categories,
       products: business.products,
       productCount: business._count.products,
-      socialLinks: business.socialLinks,
     }));
 
     return NextResponse.json(

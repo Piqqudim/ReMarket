@@ -11,6 +11,7 @@ function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token") ?? "";
   const roleParam = searchParams.get("role");
+  const emailStatus = searchParams.get("emailStatus");
   const [email, setEmail] = useState(searchParams.get("email") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -82,7 +83,11 @@ function VerifyEmailContent() {
             ? "Your ReMarket account email is confirmed. You can now sign in."
             : token
               ? "Press the button below to confirm that you can access this email address. The link can only be used once."
-              : "We sent a verification link after registration. Open it to activate your ReMarket account before signing in."}
+              : emailStatus === "failed"
+                ? "Your ReMarket account was created, but the verification email could not be sent. Use the form below to request another link before signing in."
+                : emailStatus === "accepted"
+                  ? "ReMarket accepted the verification email request. Check your inbox and spam folder. The account must be verified before you can sign in."
+                  : "To activate your ReMarket account, open the verification link sent to your registered email. If you do not have it, request another link below."}
         </p>
 
         {error && <div role="alert" className="mt-5 flex items-start gap-2 rounded-xl border border-[var(--rm-red)]/20 bg-[var(--rm-red-bg)] p-3 text-xs leading-5 text-[var(--rm-red)]"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}

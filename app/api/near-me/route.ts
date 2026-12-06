@@ -46,7 +46,6 @@ const nearMeSellerSelect = {
   availability: true,
   verification: true,
   onboardedAt: true,
-  showContactInfo: true,
   location: {
     select: {
       id: true,
@@ -68,13 +67,6 @@ const nearMeSellerSelect = {
           name: true,
         },
       },
-    },
-  },
-  socialLinks: {
-    select: {
-      id: true,
-      platform: true,
-      handle: true,
     },
   },
 } satisfies Prisma.BusinessSelect;
@@ -168,18 +160,12 @@ type SerializedSeller = {
   availability: string;
   verification: string;
   verified: boolean;
-  showContactInfo: boolean;
   location: {
     id: string;
     area: string;
     street: string | null;
   } | null;
   categories: string[];
-  socialLinks: Array<{
-    id: string;
-    platform: string;
-    handle: string;
-  }>;
 };
 
 type RankedSeller = {
@@ -533,7 +519,6 @@ function serializeSeller(
     availability: seller.availability,
     verification: seller.verification,
     verified: seller.verification === "VERIFIED",
-    showContactInfo: seller.showContactInfo === true,
 
     location: seller.location
       ? {
@@ -546,11 +531,6 @@ function serializeSeller(
     categories: seller.categories.map(
       (item) => item.category.name,
     ),
-
-    // CONTACT PRIVACY: private sellers never expose contact links.
-    socialLinks: seller.showContactInfo === true
-      ? seller.socialLinks
-      : [],
   };
 }
 

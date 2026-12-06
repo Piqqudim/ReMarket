@@ -7,6 +7,7 @@ import { getSession } from "next-auth/react";
 
 import {
   Home,
+  MapPin,
   ShoppingBag,
   UserCircle,
 } from "lucide-react";
@@ -190,6 +191,8 @@ export default function MobileBottomNav() {
     pathname.startsWith("/shop/") ||
     pathname.startsWith("/product/");
 
+  const nearbyActive = pathname === "/near-me" || pathname.startsWith("/near-me/");
+
   const accountActive =
     isAccountPath(pathname);
 
@@ -219,6 +222,12 @@ export default function MobileBottomNav() {
       href: "/",
       active: homeActive,
       icon: Home,
+    },
+    {
+      label: "Nearby",
+      href: "/near-me",
+      active: nearbyActive,
+      icon: MapPin,
     },
     {
       label: "Products",
@@ -259,7 +268,7 @@ export default function MobileBottomNav() {
       <div
         className="
           mx-auto grid w-full max-w-[600px]
-          grid-cols-3
+          grid-cols-4
         "
       >
         {items.map((item) => {

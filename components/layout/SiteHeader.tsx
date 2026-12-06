@@ -630,7 +630,7 @@ export default function SiteHeader(_props: SiteHeaderProps) {
               })}
             </div>
             <div className="ml-3 flex shrink-0 items-center gap-2 border-l border-border pl-3">
-              <Link href="/shop" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold text-text transition hover:bg-coral-light hover:text-coral-dark">
+              <Link href="/near-me" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold text-text transition hover:bg-coral-light hover:text-coral-dark">
                 <MapPin className="h-3.5 w-3.5 text-coral" aria-hidden="true" />Nearby
               </Link>
               <Link href="/saved" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold text-text transition hover:bg-coral-light hover:text-coral-dark">

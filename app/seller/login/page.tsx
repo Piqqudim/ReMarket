@@ -96,6 +96,7 @@ function SellerLoginContent() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showVerificationHelp, setShowVerificationHelp] = useState(false);
 
   const searchParams = useSearchParams();
 
@@ -148,7 +149,28 @@ function SellerLoginContent() {
       });
 
       if (!result || result.error || result.ok !== true) {
-        setError("Unable to sign in. Check your email and password. New accounts must verify their email before signing in.");
+        // Attempt a rate-limited verification resend for an unverified
+        // account. The API deliberately returns a generic response for
+        // addresses that do not match an eligible account.
+        setShowVerificationHelp(true);
+        let verificationHelp = "If this account still needs verification, ReMarket has processed a verification-email request when eligible. Check your inbox and spam folder.";
+        try {
+          const resendResponse = await fetch("/api/auth/email-verification/resend", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: trimmedEmail }),
+          });
+          const resendPayload: unknown = await resendResponse.json().catch(() => null);
+          const resendRecord = typeof resendPayload === "object" && resendPayload !== null
+            ? resendPayload as Record<string, unknown>
+            : {};
+          if (!resendResponse.ok && typeof resendRecord.error === "string") {
+            verificationHelp = resendRecord.error;
+          }
+        } catch {
+          verificationHelp = "We could not request a verification email right now. You can try again from the email verification page.";
+        }
+        setError(`Unable to sign in. Check your email and password. ${verificationHelp}`);
         return;
       }
 
@@ -400,6 +422,14 @@ function SellerLoginContent() {
                   {error}
                 </p>
               </div>
+            )}
+            {showVerificationHelp && (
+              <Link
+                href={`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`}
+                className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--rm-coral-dark)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)]"
+              >
+                Open email verification and resend page
+              </Link>
             )}
 
             {/* Login button */}

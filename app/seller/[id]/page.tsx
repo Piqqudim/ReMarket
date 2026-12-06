@@ -6,8 +6,8 @@ import { useParams } from "next/navigation";
 import { getSession } from "next-auth/react";
 import {
   ArrowRight, BadgeCheck, ExternalLink, Heart,
-  LoaderCircle, MapPin, MessageCircle, Music2, Package, Pencil, Phone,
-  Search, Share2, Star, Store, Trash2,
+  LoaderCircle, MapPin, MessageCircle, Package, Pencil,
+  Search, Share2, Star, Store, Trash2,Phone
 } from "lucide-react";
 import SiteHeader from "@/components/layout/SiteHeader";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
@@ -35,15 +35,14 @@ type Product = {
   stockQuantity: number | null; rating: number | null; reviewCount: number;
   hasShippingMeasurements: boolean; isPurchaseReady: boolean;
 };
-type SocialLink = { id: string; platform: string; handle: string };
+type PublicContact = { id: string; label: string; phone: string; whatsappEnabled: boolean };
 type SellerLocation = { id?: string; area: string; street?: string | null; address?: string | null; hasDirections?: boolean } | null;
 type Seller = {
   id: string; name: string; ownerName: string | null; description: string | null;
   location: SellerLocation; availability: Availability; verification: Verification;
   verified: boolean; category: string | null; categories: string[];
   businessCategories: CategoryInfo[]; productCount: number; products: Product[];
-  showContactInfo: boolean;
-  socialLinks: SocialLink[]; imageUrl: string | null; averageRating: number; reviewCount: number;
+  publicContacts: PublicContact[]; imageUrl: string | null; averageRating: number; reviewCount: number;
 };
 type Review = {
   id: string; rating: number; comment: string | null; createdAt: string;
@@ -59,7 +58,7 @@ const EMPTY_BREAKDOWN: RatingBreakdown = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 type ContactEventPlatform = Parameters<typeof trackContactEvent>[0]["platform"];
 
 function isContactEventPlatform(value: string): value is ContactEventPlatform {
-  return ["WHATSAPP", "INSTAGRAM", "TIKTOK", "FACEBOOK", "PHONE", "DIRECTIONS"].includes(value);
+  return ["WHATSAPP", "PHONE", "DIRECTIONS"].includes(value);
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -138,39 +137,6 @@ function getAvailabilityLabel(value: Availability): string {
 function getAvailabilityClass(value: Availability): string {
   return value === "AVAILABLE" ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : value === "UNAVAILABLE" ? "bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]" : "bg-[var(--rm-yellow-bg)] text-[var(--rm-coral-dark)]";
 }
-function normalizeNigerianPhone(value: string): string {
-  let clean = value.trim();
-  if (!clean) return "";
-  if (clean.startsWith("00")) clean = `+${clean.slice(2)}`;
-  if (clean.startsWith("+")) { const digits = clean.slice(1).replace(/\D/g, ""); return digits ? `+${digits}` : ""; }
-  const digits = clean.replace(/\D/g, "");
-  if (!digits) return "";
-  if (digits.startsWith("234")) return `+${digits}`;
-  if (digits.startsWith("0") && digits.length === 11) return `+234${digits.slice(1)}`;
-  return digits.length === 10 ? `+234${digits}` : "";
-}
-function safeExternalUrl(value: string, domains: string[]): string {
-  try {
-    const url = new URL(value), host = url.hostname.toLowerCase();
-    return url.protocol === "https:" && domains.some((domain) => host === domain || host.endsWith(`.${domain}`)) ? url.toString() : "#";
-  } catch { return "#"; }
-}
-function buildContactUrl(platform: string, handle: string): string {
-  const clean = handle.trim().replace(/^@/, "");
-  if (!clean) return "#";
-  const isUrl = clean.startsWith("http://") || clean.startsWith("https://");
-  switch (platform) {
-    case "WHATSAPP": {
-      if (isUrl) return safeExternalUrl(clean, ["wa.me", "api.whatsapp.com"]);
-      const phone = normalizeNigerianPhone(clean); return phone ? `https://wa.me/${phone.slice(1)}` : "#";
-    }
-    case "INSTAGRAM": return isUrl ? safeExternalUrl(clean, ["instagram.com"]) : `https://www.instagram.com/${encodeURIComponent(clean)}`;
-    case "TIKTOK": return isUrl ? safeExternalUrl(clean, ["tiktok.com"]) : `https://www.tiktok.com/@${encodeURIComponent(clean)}`;
-    case "FACEBOOK": return isUrl ? safeExternalUrl(clean, ["facebook.com", "fb.com"]) : `https://www.facebook.com/${encodeURIComponent(clean)}`;
-    case "PHONE": { const phone = normalizeNigerianPhone(clean); return phone ? `tel:${phone}` : "#"; }
-    default: return "#";
-  }
-}
 function savedKey(type: SavedListingType, id: string): string { return `${type}:${id}`; }
 function parseSavedPage(payload: unknown, type: SavedListingType): SavedListingIds {
   const result: SavedListingIds = {};
@@ -234,12 +200,6 @@ function RatingStars({ rating, size = 15 }: { rating: number; size?: number }) {
 function RatingLabel({ rating }: { rating: number }) {
   return <span>{(["", "Poor", "Fair", "Good", "Very good", "Excellent"] as string[])[rating] ?? "Select a rating"}</span>;
 }
-function ContactIcon({ platform }: { platform: string }) {
-  if (platform === "WHATSAPP") return <MessageCircle size={16} />;
-  if (platform === "PHONE") return <Phone size={16} />;
-  if (platform === "TIKTOK") return <Music2 size={16} />;
-  return <ExternalLink size={16} />;
-}
 function normalizeSeller(raw: unknown): Seller | null {
   if (!isRecord(raw) || typeof raw.id !== "string") return null;
   const categoriesRaw = Array.isArray(raw.categories) ? raw.categories : [];
@@ -260,9 +220,9 @@ function normalizeSeller(raw: unknown): Seller | null {
     id: getString(rawLocation.id) ?? undefined, area: getString(rawLocation.area, "") ?? "",
     street: getString(rawLocation.street), address: getString(rawLocation.address), hasDirections: rawLocation.hasDirections === true,
   } : null;
-  const links = Array.isArray(raw.socialLinks) ? raw.socialLinks.flatMap((entry): SocialLink[] => {
-    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.platform !== "string" || typeof entry.handle !== "string") return [];
-    return [{ id: entry.id, platform: entry.platform, handle: entry.handle }];
+  const publicContacts = Array.isArray(raw.publicContacts) ? raw.publicContacts.flatMap((entry): PublicContact[] => {
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.label !== "string" || typeof entry.phone !== "string") return [];
+    return [{ id: entry.id, label: entry.label, phone: entry.phone, whatsappEnabled: entry.whatsappEnabled === true }];
   }) : [];
   const verification: Verification = raw.verification === "VERIFIED" ? "VERIFIED" : "UNVERIFIED";
   const productCount = typeof raw.productCount === "number" && Number.isInteger(raw.productCount) && raw.productCount >= 0 ? raw.productCount : products.length;
@@ -273,7 +233,7 @@ function normalizeSeller(raw: unknown): Seller | null {
     description: getString(raw.description), location, availability: isAvailability(raw.availability), verification,
     verified: raw.verified === true || verification === "VERIFIED", category: getString(raw.category) ?? categories[0] ?? null,
     categories, businessCategories, productCount, products,
-    showContactInfo: raw.showContactInfo === true, socialLinks: links, imageUrl: getString(raw.imageUrl), averageRating, reviewCount,
+    publicContacts, imageUrl: getString(raw.imageUrl), averageRating, reviewCount,
   };
 }
 
@@ -700,7 +660,7 @@ function SellerPageContent({ id }: { id: string }) {
               </div>
             </div>
             <div className="flex w-full shrink-0 gap-2 sm:w-auto sm:pl-3">
-              <a href="#seller-contact" className="rm-button rm-button-primary min-h-10 min-w-0 flex-1 px-3 text-[11px] sm:flex-none sm:px-4 sm:text-[13px]"><MessageCircle size={14} />Contact seller</a>
+              <a href="#seller-contact" className="rm-button rm-button-primary min-h-10 min-w-0 flex-1 px-3 text-[11px] sm:flex-none sm:px-4 sm:text-[13px]"><MessageCircle size={14} />Contact ReMarket</a>
               <button type="button" onClick={() => void shareSeller()} aria-label="Share store" className="rm-button rm-button-secondary min-h-10 min-w-0 flex-1 px-3 text-[11px] sm:flex-none sm:px-4 sm:text-[13px]"><Share2 size={14} /><span>Share</span></button>
             </div>
           </div>
@@ -746,7 +706,7 @@ function SellerPageContent({ id }: { id: string }) {
                 <div className="rm-product-grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4 xl:gap-4">
                   {filteredProducts.map((product) => <ProductCard key={product.id} product={product} sellerCategory={seller.category} saved={Boolean(savedListingIds[savedKey("PRODUCT", product.id)])} saving={savingListingKey === savedKey("PRODUCT", product.id)} savedLoading={savedListingsLoading} onSave={(type, listingId) => { void toggleSaved(type, listingId); }} />)}
                 </div>
-              </> : <div className="rm-empty-state min-h-[170px] rounded-xl border border-dashed border-[var(--rm-border-strong)] bg-[var(--rm-surface-muted)] px-4 py-7 sm:min-h-[220px] sm:py-10"><Search size={26} className="mx-auto text-[var(--rm-subtle)]" /><p className="mt-3 text-sm font-bold text-[var(--rm-text)]">No matching products</p><p className="mt-1 text-[11px] text-[var(--rm-subtle)]">Try another search or category.</p><button type="button" onClick={() => { setProductSearch(""); setActiveProductCategory("All"); }} className="mt-4 rounded-lg border border-[var(--rm-border)] bg-white px-4 py-2 text-[10px] font-bold text-[var(--rm-coral-dark)]">Reset filters</button></div> : <div className="rm-empty-state min-h-[170px] rounded-xl border border-dashed border-[var(--rm-border-strong)] bg-[var(--rm-surface-muted)] px-4 py-7 sm:min-h-[220px] sm:py-10"><Package size={30} className="mx-auto text-[var(--rm-subtle)]" /><p className="mt-3 text-sm font-bold text-[var(--rm-text)]">No products listed yet</p><p className="mt-1 text-[11px] text-[var(--rm-subtle)]">Contact the seller to ask what is currently available.</p></div>}
+              </> : <div className="rm-empty-state min-h-[170px] rounded-xl border border-dashed border-[var(--rm-border-strong)] bg-[var(--rm-surface-muted)] px-4 py-7 sm:min-h-[220px] sm:py-10"><Search size={26} className="mx-auto text-[var(--rm-subtle)]" /><p className="mt-3 text-sm font-bold text-[var(--rm-text)]">No matching products</p><p className="mt-1 text-[11px] text-[var(--rm-subtle)]">Try another search or category.</p><button type="button" onClick={() => { setProductSearch(""); setActiveProductCategory("All"); }} className="mt-4 rounded-lg border border-[var(--rm-border)] bg-white px-4 py-2 text-[10px] font-bold text-[var(--rm-coral-dark)]">Reset filters</button></div> : <div className="rm-empty-state min-h-[170px] rounded-xl border border-dashed border-[var(--rm-border-strong)] bg-[var(--rm-surface-muted)] px-4 py-7 sm:min-h-[220px] sm:py-10"><Package size={30} className="mx-auto text-[var(--rm-subtle)]" /><p className="mt-3 text-sm font-bold text-[var(--rm-text)]">No products listed yet</p><p className="mt-1 text-[11px] text-[var(--rm-subtle)]">Contact ReMarket to ask about this business’s current availability.</p></div>}
             </section>
 
 
@@ -775,25 +735,18 @@ function SellerPageContent({ id }: { id: string }) {
 
           <aside className="order-2 min-w-0 space-y-3 sm:space-y-4 lg:order-none">
             <section id="seller-contact" className="rm-panel scroll-mt-24 min-w-0 p-3.5 sm:scroll-mt-28 sm:p-5 lg:sticky lg:top-[130px]">
-              <div className="flex items-center gap-2.5 border-b border-[var(--rm-border)] pb-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]"><MessageCircle size={17} /></div><div><h2 className="text-sm font-extrabold text-[var(--rm-ink)]">Contact this seller</h2><p className="mt-0.5 text-[10px] text-[var(--rm-muted)]">Ask about products</p></div></div>
-              <div className="mt-3 space-y-2">{seller.showContactInfo && seller.socialLinks.length > 0 ? seller.socialLinks.map((link) => {
-                if (link.platform === "DIRECTIONS") return null;
-                const url = buildContactUrl(link.platform, link.handle);
-                if (url === "#") return null;
-                const isPhone = link.platform === "PHONE";
-                const label = link.platform === "WHATSAPP" ? "WhatsApp" : link.platform === "PHONE" ? "Call seller" : link.platform === "INSTAGRAM" ? "Instagram" : link.platform === "TIKTOK" ? "TikTok" : link.platform === "FACEBOOK" ? "Facebook" : link.platform;
-                return <a key={link.id} href={url} target={isPhone ? undefined : "_blank"} rel={isPhone ? undefined : "noopener noreferrer"} onClick={() => trackContact(link.platform)} className="rm-button rm-button-secondary w-full justify-between text-left"><span className="flex items-center gap-2"><ContactIcon platform={link.platform} />{label}</span><ExternalLink size={12} className="text-[var(--rm-subtle)]" /></a>;
-              }) : <p className="rounded-lg bg-[var(--rm-surface-muted)] px-3 py-3 text-[10px] leading-5 text-[var(--rm-muted)]">{seller.showContactInfo ? "No contact details have been added yet." : "This seller has chosen not to display contact details publicly."}</p>}
+              <div className="flex items-center gap-2.5 border-b border-[var(--rm-border)] pb-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]"><MessageCircle size={17} /></div><div><h2 className="text-sm font-extrabold text-[var(--rm-ink)]">Contact ReMarket</h2><p className="mt-0.5 text-[10px] text-[var(--rm-muted)]">Official ReMarket contact numbers shared across business pages</p></div></div>
+              <div className="mt-3 space-y-2">{seller.publicContacts.length > 0 ? seller.publicContacts.map((contact) => <div key={contact.id} className="rounded-xl border border-[var(--rm-border)] bg-white p-3"><p className="text-[10px] font-bold text-[var(--rm-muted)]">{contact.label}</p><a href={`tel:${contact.phone}`} onClick={() => trackContact("PHONE")} className="mt-1 inline-flex min-h-9 items-center gap-2 text-sm font-extrabold text-[var(--rm-coral-dark)] hover:underline"><Phone size={14} />{contact.phone}</a>{contact.whatsappEnabled && <a href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer" onClick={() => trackContact("WHATSAPP")} className="mt-2 flex min-h-9 items-center gap-2 rounded-lg bg-[var(--rm-green-bg)] px-3 text-xs font-bold text-[var(--rm-green)]"><MessageCircle size={14} />WhatsApp</a>}</div>) : <p className="rounded-lg bg-[var(--rm-surface-muted)] px-3 py-3 text-[10px] leading-5 text-[var(--rm-muted)]">ReMarket has not configured any public contact numbers yet.</p>}
                 {directionsUrl !== "#" && <button type="button" onClick={openDirections} disabled={directionsLoading} className="rm-button rm-button-secondary w-full justify-between text-left disabled:opacity-60"><span className="flex items-center gap-2"><MapPin size={14} />{directionsLoading ? "Opening directions..." : "Get directions"}</span><ExternalLink size={12} /></button>}
               </div>
               {(seller.location?.area || seller.location?.address || seller.location?.street) && <div className="mt-4 rounded-lg bg-[var(--rm-surface-muted)] p-3"><p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-subtle)]">Business location</p><p className="mt-1.5 flex items-start gap-2 text-[10px] font-semibold leading-5 text-[var(--rm-text)]"><MapPin size={13} className="mt-0.5 shrink-0 text-[var(--rm-coral)]" /><span>{[seller.location?.area, seller.location?.street, seller.location?.address].filter(Boolean).join(" · ")}</span></p></div>}
-              <p className="mt-3 text-[9px] leading-4 text-[var(--rm-muted)]">Contact information is shown according to the seller's public contact settings.</p>
+              <p className="mt-3 text-[9px] leading-4 text-[var(--rm-muted)]">Public phone numbers are managed and approved by ReMarket administrators.</p>
             </section>
 
             <section id="seller-about" className="rm-panel scroll-mt-24 min-w-0 p-3.5 sm:scroll-mt-28 sm:p-5">
               <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--rm-coral-dark)]">Store information</p>
               <h2 className="mt-1 text-sm font-extrabold text-[var(--rm-ink)]">About {seller.name}</h2>
-              <p className="mt-3 whitespace-pre-line text-[11px] leading-6 text-[var(--rm-text)]">{seller.description || "Explore products from this local business. Contact the seller for details about current offers and availability."}</p>
+              <p className="mt-3 whitespace-pre-line text-[11px] leading-6 text-[var(--rm-text)]">{seller.description || "Explore products from this local business. Contact ReMarket for help confirming current offers and availability."}</p>
               {(seller.businessCategories.length > 0 || seller.categories.length > 0) && <div className="mt-4 border-t border-[var(--rm-border)] pt-3"><p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-subtle)]">Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{seller.businessCategories.length > 0 ? seller.businessCategories.map((category) => <Link key={category.id ?? categoryLabel(category)} href={categoryHref(category)} className="rounded-md px-2.5 py-1.5 text-[9px] font-bold text-[var(--rm-text)] transition hover:ring-1 hover:ring-[var(--rm-coral)]" style={{ backgroundColor: getCategoryColor(category.name) }}>{categoryLabel(category)}</Link>) : seller.categories.map((category) => <span key={category} className="rounded-md px-2.5 py-1.5 text-[9px] font-bold text-[var(--rm-text)]" style={{ backgroundColor: getCategoryColor(category) }}>{category}</span>)}</div></div>}
             </section>
           </aside>

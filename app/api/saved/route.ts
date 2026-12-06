@@ -74,16 +74,8 @@ const businessSelect = {
   id: true,
   name: true,
   imageUrl: true,
-  phone: true,
-  showContactInfo: true,
   status: true,
   deletedAt: true,
-  socialLinks: {
-    select: {
-      platform: true,
-      handle: true,
-    },
-  },
   location: {
     select: {
       area: true,
@@ -133,8 +125,6 @@ type FormattedSeller = {
     area: string;
     street: string | null;
   } | null;
-  showContactInfo: boolean;
-  socialLinks: { platform: string; handle: string }[];
 };
 
 type SavedProductItem = {
@@ -151,28 +141,11 @@ type SavedProductItem = {
 type SavedListingItem = SavedProductItem;
 
 function formatSeller(business: BusinessPayload): FormattedSeller {
-  const socialLinks = business.showContactInfo
-    ? business.socialLinks.map((link) => ({
-        platform: link.platform,
-        handle: link.handle,
-      }))
-    : [];
-
-  if (
-    business.showContactInfo &&
-    business.phone &&
-    !socialLinks.some((link) => link.platform === "PHONE")
-  ) {
-    socialLinks.push({ platform: "PHONE", handle: business.phone });
-  }
-
   return {
     id: business.id,
     name: business.name,
     imageUrl: business.imageUrl,
     location: business.location,
-    showContactInfo: business.showContactInfo,
-    socialLinks,
   };
 }
 

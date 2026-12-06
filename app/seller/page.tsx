@@ -8,10 +8,10 @@ import ProductImageUpload from "@/components/ProductImageUpload";
 import NotificationBell from "@/components/NotificationBell";
 import AreaAutocomplete, { type AreaSelection } from "@/components/filters/AreaAutocomplete";
 import {
-  Store, MapPin, ChevronDown, Phone, Package, LogOut, ExternalLink,
+  Store, MapPin, ChevronDown, Package, LogOut, ExternalLink,
   LoaderCircle, Plus, CheckCircle2, AlertCircle, Pencil, X, Trash2,
   AlertTriangle, UserRound, ShieldCheck, Share2, Copy, ArrowRight,
-  Circle, ClipboardCheck, LockKeyhole, Globe, RefreshCw, Bookmark, Search, BarChart3, MessageSquare, Wallet,
+  Circle, ClipboardCheck, LockKeyhole, RefreshCw, Bookmark, Search, BarChart3, MessageSquare, Wallet,
 } from "lucide-react";
 
 const MAX_ACTIVE_PRODUCTS = 100;
@@ -21,7 +21,6 @@ const DEFAULT_COUNTRY = "Nigeria";
 type Availability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 type RecordStatus = "ACTIVE" | "INACTIVE" | "PENDING";
 type VerificationStatus = "VERIFIED" | "UNVERIFIED";
-type SocialPlatform = "WHATSAPP" | "INSTAGRAM" | "TIKTOK" | "FACEBOOK" | "PHONE" | "DIRECTIONS";
 type SharePlatform = "WHATSAPP" | "FACEBOOK" | "LINKEDIN" | "X";
 type SellerCategory = {
   id: string;
@@ -32,7 +31,6 @@ type SellerCategory = {
   imageUrl?: string | null;
 };
 type SellerCategoryNode = SellerCategory & { children: SellerCategoryNode[] };
-type SellerSocialLink = { id: string; platform: SocialPlatform; handle: string };
 type SellerProductImage = { id: string; url: string; publicId: string | null; sortOrder: number };
 type SellerProduct = {
   id: string; name: string; description: string | null;
@@ -47,9 +45,8 @@ type SellerProduct = {
 type SellerBusiness = {
   id: string; name: string; ownerName: string | null; description: string | null;
   status: RecordStatus; verification: VerificationStatus; availability: Availability;
-  phone: string | null; imageUrl: string | null; socialLinks: SellerSocialLink[];
+  imageUrl: string | null;
   deletedAt: string | null;
-  showContactInfo?: boolean;
   location: { id: string; area: string; address: string | null; verification: VerificationStatus } | null;
   categories: { category: SellerCategory }[];
   products: SellerProduct[];
@@ -62,7 +59,7 @@ type DeletionRequest = {
 type BusinessForm = {
   name: string; ownerName: string; description: string; area: string;
   houseNumber: string; street: string; city: string; categoryId: string;
-  availability: Availability; showContactInfo: boolean;
+  availability: Availability;
 };
 type ProductForm = {
   name: string; description: string; categoryId: string; price: string;
@@ -126,23 +123,15 @@ type SellerDashboardData = {
   recentOrders?: SellerOrder[];
 };
 
-const SOCIAL_PLATFORMS: { value: SocialPlatform; label: string }[] = [
-  { value: "WHATSAPP", label: "WhatsApp" }, { value: "INSTAGRAM", label: "Instagram" },
-  { value: "TIKTOK", label: "TikTok" }, { value: "FACEBOOK", label: "Facebook" },
-  { value: "PHONE", label: "Phone" }, { value: "DIRECTIONS", label: "Directions" },
-];
+
 const INITIAL_BUSINESS_FORM: BusinessForm = {
   name: "", ownerName: "", description: "", area: "", houseNumber: "", street: "",
   city: "", categoryId: "", availability: "ASK_SELLER",
-  showContactInfo: false,
 };
 const INITIAL_PRODUCT_FORM: ProductForm = {
   name: "", description: "", categoryId: "", price: "", originalPrice: "",
   availability: "ASK_SELLER", stockQuantity: "", images: [],
   shippingWeightKg: "", shippingLengthCm: "", shippingWidthCm: "", shippingHeightCm: "",
-};
-const INITIAL_SOCIAL_VALUES: Record<SocialPlatform, string> = {
-  WHATSAPP: "", INSTAGRAM: "", TIKTOK: "", FACEBOOK: "", PHONE: "", DIRECTIONS: "",
 };
 const inputClass = "rm-input h-12";
 const labelClass = "rm-field-label mb-2";
@@ -166,20 +155,6 @@ function parseProductCapacity(data: unknown): ProductCapacity | null {
       typeof referralBonusSlots !== "number" || !Number.isSafeInteger(referralBonusSlots) || referralBonusSlots < 0 ||
       baseMaxActiveProducts + referralBonusSlots !== maxActiveProducts) return null;
   return { maxActiveProducts, baseMaxActiveProducts, referralBonusSlots };
-}
-function getSocialValue(links: SellerSocialLink[] | undefined, platform: SocialPlatform): string {
-  return links?.find((link) => link.platform === platform)?.handle ?? "";
-}
-function getSocialValues(links: SellerSocialLink[] | undefined, fallbackPhone?: string | null): Record<SocialPlatform, string> {
-  return {
-    WHATSAPP: getSocialValue(links, "WHATSAPP"), INSTAGRAM: getSocialValue(links, "INSTAGRAM"),
-    TIKTOK: getSocialValue(links, "TIKTOK"), FACEBOOK: getSocialValue(links, "FACEBOOK"),
-    PHONE: getSocialValue(links, "PHONE") || fallbackPhone?.trim() || "",
-    DIRECTIONS: getSocialValue(links, "DIRECTIONS"),
-  };
-}
-function buildSocialLinks(values: Record<SocialPlatform, string>) {
-  return SOCIAL_PLATFORMS.map(({ value }) => ({ platform: value, handle: values[value].trim() })).filter((item) => item.handle);
 }
 function looksLikeHouseNumber(value: string): boolean {
   const s = value.trim().toLowerCase();
@@ -209,7 +184,6 @@ function getInitialBusinessForm(business: SellerBusiness): BusinessForm {
     name: business.name ?? "", ownerName: business.ownerName ?? "", description: business.description ?? "",
     area: business.location?.area ?? "", houseNumber: parsed.houseNumber, street: parsed.street, city: parsed.city,
     categoryId: business.categories?.[0]?.category?.id ?? "", availability: business.availability ?? "ASK_SELLER",
-    showContactInfo: business.showContactInfo === true,
   };
 }
 function getStatusClasses(status: string): string {
@@ -493,7 +467,6 @@ export default function SellerDashboard() {
   const [showDeletionForm, setShowDeletionForm] = useState(false);
   const [deletionReason, setDeletionReason] = useState("");
   const [categoryChanged, setCategoryChanged] = useState(false);
-  const [socialValues, setSocialValues] = useState(INITIAL_SOCIAL_VALUES);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [businessForm, setBusinessForm] = useState(INITIAL_BUSINESS_FORM);
@@ -517,11 +490,10 @@ export default function SellerDashboard() {
   const reachedProductLimit = activeProductCount >= productCapacity.maxActiveProducts;
   const remainingProductSlots = Math.max(0, productCapacity.maxActiveProducts - activeProductCount);
   const canShareBusiness = Boolean(business && business.status === "ACTIVE" && !business.deletedAt);
-  const profileIsComplete = Boolean(business?.name.trim() && business.location?.area.trim() && business.location?.address?.trim() &&
-    (business.phone?.trim() || business.socialLinks?.some((link) => link.platform === "PHONE" || link.platform === "WHATSAPP")));
+  const profileIsComplete = Boolean(business?.name.trim() && business.location?.area.trim() && business.location?.address?.trim());
   const onboardingSteps = [
     { label: "Create your business profile", done: Boolean(business) },
-    { label: "Add your location and contact details", done: profileIsComplete },
+    { label: "Add your location details", done: profileIsComplete },
     { label: "Add your first product", done: dashboardProducts.length > 0 },
     { label: "Make your profile public", done: canShareBusiness },
   ];
@@ -531,7 +503,7 @@ export default function SellerDashboard() {
   } : dashboardProducts.length === 0 ? {
     title: "Add your first product", description: "Give nearby customers something specific to discover.", label: "Add first product",
   } : !profileIsComplete ? {
-    title: "Complete your business profile", description: "Add a street address and a contact method so customers know how to reach you.", label: "Complete profile",
+    title: "Complete your business profile", description: "Add a street address and accurate location details to help customers find your business.", label: "Complete profile",
   } : !canShareBusiness ? {
     title: "Check your business status", description: "Your profile can be shared once it is active and publicly visible.", label: "View status",
   } : {
@@ -580,8 +552,7 @@ export default function SellerDashboard() {
       setDeletionRequest(deletionData?.request ?? null);
       if (businessWithProducts) {
         setBusinessForm(getInitialBusinessForm(businessWithProducts));
-        setSocialValues(getSocialValues(businessWithProducts.socialLinks, businessWithProducts.phone));
-      } else { setBusinessForm(INITIAL_BUSINESS_FORM); setSocialValues(INITIAL_SOCIAL_VALUES); }
+      } else { setBusinessForm(INITIAL_BUSINESS_FORM); }
     } catch (loadError) {
       if (signal.aborted) return;
       console.error("Seller dashboard load error:", loadError);
@@ -600,9 +571,6 @@ export default function SellerDashboard() {
   function updateProductField<K extends keyof ProductForm>(field: K, value: ProductForm[K]) {
     setProductForm((current) => ({ ...current, [field]: value })); clearFeedback();
   }
-  function updateSocial(platform: SocialPlatform, value: string) {
-    setSocialValues((current) => ({ ...current, [platform]: value })); clearFeedback();
-  }
   function validateBusinessLocation() {
     if (!businessForm.area.trim()) { setError("Business area is required."); return false; }
     if (!businessForm.city.trim()) { setError("Local government and state are required. Select a suggestion or enter them manually."); return false; }
@@ -617,16 +585,15 @@ export default function SellerDashboard() {
   function startEditingBusiness() {
     if (!business) return;
     clearFeedback(); setBusinessForm(getInitialBusinessForm(business));
-    setSocialValues(getSocialValues(business.socialLinks, business.phone)); setCategoryChanged(false); setEditingBusiness(true);
+    setCategoryChanged(false); setEditingBusiness(true);
   }
   function cancelEditingBusiness() {
     if (!business || savingBusiness) return;
-    setBusinessForm(getInitialBusinessForm(business)); setSocialValues(getSocialValues(business.socialLinks, business.phone));
+    setBusinessForm(getInitialBusinessForm(business));
     setCategoryChanged(false); setEditingBusiness(false); clearFeedback();
   }
   function applyBusinessToForm(updated: SellerBusiness) {
     setBusiness(updated); setBusinessForm(getInitialBusinessForm(updated));
-    setSocialValues(getSocialValues(updated.socialLinks, updated.phone));
   }
 
   async function createBusiness(event: FormEvent<HTMLFormElement>) {
@@ -639,9 +606,9 @@ export default function SellerDashboard() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: businessForm.name.trim(), ownerName: businessForm.ownerName.trim(), description: businessForm.description.trim(),
-          ...buildBusinessLocationPayload(), socialLinks: buildSocialLinks(socialValues),
+          ...buildBusinessLocationPayload(),
           categoryIds: businessForm.categoryId ? [businessForm.categoryId] : [],
-          availability: businessForm.availability, showContactInfo: businessForm.showContactInfo === true,
+          availability: businessForm.availability,
         }),
       });
       const data = await readJsonSafely<ApiBusinessResponse>(response);
@@ -662,8 +629,7 @@ export default function SellerDashboard() {
     try {
       const body: Record<string, unknown> = {
         name: businessForm.name.trim(), ownerName: businessForm.ownerName.trim(), description: businessForm.description.trim(),
-        ...buildBusinessLocationPayload(), socialLinks: buildSocialLinks(socialValues), availability: businessForm.availability,
-        showContactInfo: businessForm.showContactInfo === true,
+        ...buildBusinessLocationPayload(), availability: businessForm.availability,
       };
       if (categoryChanged) body.categoryIds = businessForm.categoryId ? [businessForm.categoryId] : [];
       const response = await fetch("/api/seller/business", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -800,7 +766,6 @@ export default function SellerDashboard() {
     const refreshedBusinessWithProducts = Array.isArray(productsPayload?.products) ? { ...refreshedBusiness, products: productsPayload.products } : refreshedBusiness;
     setBusiness(refreshedBusinessWithProducts);
     setBusinessForm(getInitialBusinessForm(refreshedBusinessWithProducts));
-    setSocialValues(getSocialValues(refreshedBusinessWithProducts.socialLinks, refreshedBusinessWithProducts.phone));
     setProductCapacity(refreshedCapacity);
     return refreshedBusinessWithProducts;
   }, [router]);
@@ -905,12 +870,7 @@ export default function SellerDashboard() {
       <div className="rounded-xl border border-[var(--rm-border)] bg-white p-3 sm:col-span-2"><p className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Address preview</p><p className="mt-1 break-words text-xs leading-5 text-gray-600">{buildLocationAddressPreview(businessForm.area, businessForm.houseNumber, businessForm.street, businessForm.city)}</p></div>
     </div>
   );
-  const socialFields = (mode: "create" | "edit") => (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      <ContactVisibility id={`${mode}-show-contact`} value={businessForm.showContactInfo} onChange={(value) => updateBusinessField("showContactInfo", value)} disabled={savingBusiness} />
-      {SOCIAL_PLATFORMS.map(({ value, label }) => <div key={value}><label htmlFor={`${mode}-social-${value.toLowerCase()}`} className={labelClass}>{label}</label><input id={`${mode}-social-${value.toLowerCase()}`} className={inputClass} type={value === "PHONE" ? "tel" : "text"} value={socialValues[value]} onChange={(event) => updateSocial(value, event.target.value)} placeholder={value === "PHONE" || value === "WHATSAPP" ? "080..." : value === "DIRECTIONS" ? "https://maps.google.com/..." : "@username or URL"} disabled={savingBusiness} /></div>)}
-    </div>
-  );
+
 
   return (
     <main className="rm-storefront min-h-dvh w-full overflow-x-clip">
@@ -922,22 +882,21 @@ export default function SellerDashboard() {
       </header>
 
       <div className="rm-container w-full max-w-[1600px] py-6 sm:py-8">
-        <div className="mb-7 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between"><div className="max-w-3xl"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--rm-coral)]">Seller Dashboard</p><h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">Manage your business</h1><p className="mt-2 max-w-[700px] text-sm leading-6 text-gray-500">Keep your business details current, manage product inventory and fulfil customer orders.</p></div>{business && <div className="flex flex-wrap items-center gap-2"><StatusBadge status={business.status} />{business.verification === "VERIFIED" && <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F0FF] px-3 py-1.5 text-[11px] font-bold text-[#3566B8]"><ShieldCheck className="h-3.5 w-3.5" /> Verified</span>}<span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold ${business.showContactInfo === true ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-[var(--rm-red-bg)] text-[var(--rm-coral-dark)]"}`}>{business.showContactInfo === true ? <Globe className="h-3.5 w-3.5" /> : <LockKeyhole className="h-3.5 w-3.5" />}Contact: {business.showContactInfo === true ? "Public" : "Private"}</span></div>}</div>
+        <div className="mb-7 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between"><div className="max-w-3xl"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--rm-coral)]">Seller Dashboard</p><h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">Manage your business</h1><p className="mt-2 max-w-[700px] text-sm leading-6 text-gray-500">Keep your business details current, manage product inventory and fulfil customer orders.</p></div>{business && <div className="flex flex-wrap items-center gap-2"><StatusBadge status={business.status} />{business.verification === "VERIFIED" && <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F0FF] px-3 py-1.5 text-[11px] font-bold text-[#3566B8]"><ShieldCheck className="h-3.5 w-3.5" /> Verified</span>}</div>}</div>
         {error && <div role="alert" aria-live="polite" className="mb-5 flex items-start gap-3 rounded-2xl border border-[#FFB8B0] bg-[var(--rm-red-bg)] px-4 py-4"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--rm-red)]" /><p className="text-sm text-[var(--rm-red)]">{error}</p></div>}
         {success && <div role="status" aria-live="polite" className="mb-5 flex items-start gap-3 rounded-2xl border border-[#BDE8D8] bg-[var(--rm-green-bg)] px-4 py-4"><CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[var(--rm-green)]" /><p className="text-sm text-[var(--rm-green)]">{success}</p></div>}
 
         <section className="rm-panel mb-6 overflow-hidden"><div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)] lg:items-center lg:p-7"><div className="flex min-w-0 items-start gap-4"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--rm-coral)] text-white shadow-sm"><ClipboardCheck className="h-6 w-6" /></div><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#B94128]">Your next step</p><h2 className="mt-1 text-lg font-bold sm:text-xl">{nextAction.title}</h2><p className="mt-1 max-w-[600px] text-sm leading-6 text-gray-600">{nextAction.description}</p><button type="button" onClick={handleNextAction} className={`${primaryButtonClass} mt-4 min-h-11 px-5`}>{nextAction.label}<ArrowRight className="h-4 w-4" /></button></div></div><div className="rounded-[var(--rm-radius-md)] border border-[var(--rm-border)] bg-white p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold">Getting started</p><p className="mt-1 text-[11px] text-gray-500">A quick guide to a useful seller profile</p></div><span className="text-sm font-bold text-[var(--rm-coral-dark)]">{completedSteps}/4</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--rm-border)]"><div className="h-full rounded-full bg-[var(--rm-coral)] transition-all duration-300" style={{ width: `${(completedSteps / onboardingSteps.length) * 100}%` }} /></div><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">{onboardingSteps.map((step) => <div key={step.label} className="flex min-w-0 items-start gap-2 text-xs"><span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${step.done ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "border border-[var(--rm-border-strong)] text-gray-300"}`}>{step.done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Circle className="h-2.5 w-2.5" />}</span><span className={step.done ? "text-gray-500 line-through decoration-gray-300" : "font-medium text-gray-700"}>{step.label}</span></div>)}</div></div></div></section>
 
-        {!business && <section id="business-create-form" className="rm-panel scroll-mt-24 overflow-hidden"><div className="border-b border-[var(--rm-border)] px-5 py-5 sm:px-6"><div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--rm-coral-soft)] text-[var(--rm-coral)]"><Plus className="h-5 w-5" /></div><div><h2 className="text-lg font-bold">Add your business</h2><p className="mt-1 text-xs text-gray-500">Start with the essential details. You can update the rest later.</p></div></div></div><form onSubmit={createBusiness} className="space-y-6 px-5 py-6 sm:px-6"><div className="grid gap-5 sm:grid-cols-2"><FormInput id="create-business-name" label="Business name" value={businessForm.name} onChange={(v) => updateBusinessField("name", v)} required maxLength={150} placeholder="Your business name" disabled={savingBusiness} /><CategorySelect id="create-category" value={businessForm.categoryId} categories={businessCategories} mode="business" onChange={(v) => updateBusinessField("categoryId", v)} disabled={savingBusiness} /></div><details className="group rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4" open><summary className="cursor-pointer list-none text-sm font-bold"><span className="flex items-center justify-between gap-3">Location details<span className="text-[11px] font-medium text-gray-400">Area, LGA/state and street are required <ArrowRight className="inline h-4 w-4 rotate-90" /></span></span></summary><div className="mt-4">{businessLocationFields("create")}</div></details><details className="rounded-2xl border border-[var(--rm-border)] p-4" open><summary className="cursor-pointer list-none text-sm font-bold">Optional profile details<span className="ml-1 text-xs font-normal text-gray-400">Description, owner and contact links</span></summary><div className="mt-4 grid gap-4 sm:grid-cols-2"><FormInput id="create-owner-name" label="Owner name" value={businessForm.ownerName} onChange={(v) => updateBusinessField("ownerName", v)} maxLength={100} placeholder="Your name" disabled={savingBusiness} /><AvailabilitySelect id="create-availability" value={businessForm.availability} onChange={(v) => updateBusinessField("availability", v)} disabled={savingBusiness} /><div className="sm:col-span-2"><label htmlFor="create-description" className={labelClass}>Business description</label><textarea id="create-description" className="rm-textarea w-full resize-y" value={businessForm.description} onChange={(e) => updateBusinessField("description", e.target.value)} placeholder="Tell customers what your business offers" rows={3} maxLength={2000} disabled={savingBusiness} /></div>{socialFields("create")}</div></details><div className="flex flex-col gap-3 border-t border-[var(--rm-border)] pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="text-xs leading-5 text-gray-500">You can edit these details after creating your profile.</p><button type="submit" disabled={savingBusiness} className={`${primaryButtonClass} min-h-12 w-full px-6 text-sm sm:w-auto`}>{savingBusiness ? <><LoaderCircle className="h-4 w-4 animate-spin" /> Creating business...</> : <><Plus className="h-4 w-4" /> Create business</>}</button></div></form></section>}
+        {!business && <section id="business-create-form" className="rm-panel scroll-mt-24 overflow-hidden"><div className="border-b border-[var(--rm-border)] px-5 py-5 sm:px-6"><div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--rm-coral-soft)] text-[var(--rm-coral)]"><Plus className="h-5 w-5" /></div><div><h2 className="text-lg font-bold">Add your business</h2><p className="mt-1 text-xs text-gray-500">Start with the essential details. You can update the rest later.</p></div></div></div><form onSubmit={createBusiness} className="space-y-6 px-5 py-6 sm:px-6"><div className="grid gap-5 sm:grid-cols-2"><FormInput id="create-business-name" label="Business name" value={businessForm.name} onChange={(v) => updateBusinessField("name", v)} required maxLength={150} placeholder="Your business name" disabled={savingBusiness} /><CategorySelect id="create-category" value={businessForm.categoryId} categories={businessCategories} mode="business" onChange={(v) => updateBusinessField("categoryId", v)} disabled={savingBusiness} /></div><details className="group rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4" open><summary className="cursor-pointer list-none text-sm font-bold"><span className="flex items-center justify-between gap-3">Location details<span className="text-[11px] font-medium text-gray-400">Area, LGA/state and street are required <ArrowRight className="inline h-4 w-4 rotate-90" /></span></span></summary><div className="mt-4">{businessLocationFields("create")}</div></details><details className="rounded-2xl border border-[var(--rm-border)] p-4" open><summary className="cursor-pointer list-none text-sm font-bold">Optional profile details<span className="ml-1 text-xs font-normal text-gray-400">Description and owner information</span></summary><div className="mt-4 grid gap-4 sm:grid-cols-2"><FormInput id="create-owner-name" label="Owner name" value={businessForm.ownerName} onChange={(v) => updateBusinessField("ownerName", v)} maxLength={100} placeholder="Your name" disabled={savingBusiness} /><AvailabilitySelect id="create-availability" value={businessForm.availability} onChange={(v) => updateBusinessField("availability", v)} disabled={savingBusiness} /><div className="sm:col-span-2"><label htmlFor="create-description" className={labelClass}>Business description</label><textarea id="create-description" className="rm-textarea w-full resize-y" value={businessForm.description} onChange={(e) => updateBusinessField("description", e.target.value)} placeholder="Tell customers what your business offers" rows={3} maxLength={2000} disabled={savingBusiness} /></div></div></details><div className="flex flex-col gap-3 border-t border-[var(--rm-border)] pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="text-xs leading-5 text-gray-500">You can edit these details after creating your profile.</p><button type="submit" disabled={savingBusiness} className={`${primaryButtonClass} min-h-12 w-full px-6 text-sm sm:w-auto`}>{savingBusiness ? <><LoaderCircle className="h-4 w-4 animate-spin" /> Creating business...</> : <><Plus className="h-4 w-4" /> Create business</>}</button></div></form></section>}
 
         {business && <>
           <section id="business-overview" className="rm-panel scroll-mt-24 p-5 sm:p-6 lg:p-7"><div className="flex min-w-0 flex-col gap-5 xl:flex-row xl:items-start xl:justify-between"><div className="flex min-w-0 items-start gap-4"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[var(--rm-coral-soft)] text-[var(--rm-coral)]"><Store className="h-7 w-7" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="break-words text-xl font-bold">{business.name}</h2><StatusBadge status={business.status} />{business.verification === "VERIFIED" && <span className="rounded-full bg-[#E7F0FF] px-2.5 py-1 text-[10px] font-bold text-[#3566B8]">Verified</span>}</div><p className="mt-1 max-w-3xl break-words text-sm leading-6 text-gray-500">{business.description || "Add a short description to help customers understand what your business offers."}</p></div></div><div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap xl:justify-end"><button type="button" onClick={startEditingBusiness} className={secondaryButtonClass}><Pencil className="h-4 w-4" /> Edit details</button><Link href={`/seller/${encodeURIComponent(business.id)}`} className={`${primaryButtonClass} min-h-10`}>Public page <ExternalLink className="h-4 w-4" /></Link><button type="button" onClick={() => { setShowShareOptions((v) => !v); setShareNotice(""); setShareNoticeIsError(false); }} disabled={!canShareBusiness} aria-expanded={showShareOptions} aria-controls="business-share-options" className={`${secondaryButtonClass} col-span-2 sm:col-span-1`}><Share2 className="h-4 w-4" /> Share business</button></div></div>
             {showShareOptions && canShareBusiness && <div id="business-share-options" className="mt-5 rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4 sm:p-5"><div className="flex items-start gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--rm-coral-soft)] text-[var(--rm-coral)]"><Share2 className="h-5 w-5" /></div><div className="min-w-0"><h3 className="text-sm font-bold">Share your business</h3><p className="mt-1 text-xs leading-5 text-gray-500">Help more customers discover {business.name} on ReMarket.</p></div><button type="button" onClick={() => { setShowShareOptions(false); setShareNotice(""); }} aria-label="Close sharing options" className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--rm-border)] bg-white text-gray-500 hover:text-[var(--rm-coral-dark)]"><X className="h-4 w-4" /></button></div><div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => void shareBusinessFromDevice()} className={primaryButtonClass}><Share2 className="h-4 w-4" /> More sharing options</button><button type="button" onClick={() => void copyBusinessShareLink()} className={secondaryButtonClass}><Copy className="h-4 w-4" /> Copy profile link</button></div><div className="mt-4 border-t border-[var(--rm-border)] pt-4"><p className="text-[10px] font-bold uppercase tracking-[0.1em] text-gray-400">Share directly</p><div className="mt-3 flex flex-wrap gap-2">{([ ["WHATSAPP", "WhatsApp"], ["FACEBOOK", "Facebook"], ["LINKEDIN", "LinkedIn"], ["X", "X"] ] as const).map(([p, label]) => <button key={p} type="button" onClick={() => openBusinessShareTarget(p)} className={secondaryButtonClass}><ExternalLink className="h-3.5 w-3.5" /> {label}</button>)}</div><p className="mt-4 break-all text-[11px] leading-5 text-gray-500">Profile link: <span className="font-medium text-[var(--rm-coral-dark)]">/seller/{business.id}</span></p></div>{shareNotice && <p role={shareNoticeIsError ? "alert" : "status"} aria-live="polite" className={`mt-3 rounded-xl px-3 py-2.5 text-xs leading-5 ${shareNoticeIsError ? "border border-[#F1D5D0] bg-[var(--rm-red-bg)] text-[var(--rm-red)]" : "border border-[#BDE8D8] bg-[var(--rm-green-bg)] text-[var(--rm-green)]"}`}>{shareNotice}</p>}</div>}
             {!canShareBusiness && <p className="mt-3 text-xs leading-5 text-gray-500">Sharing becomes available when your business is active and publicly visible.</p>}
-            <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><OverviewCard icon={<MapPin className="h-4 w-4" />} title="Business address" value={business.location?.area || "Not set"} detail={business.location?.address || "Add your street address to help customers find you."} /><OverviewCard icon={<Phone className="h-4 w-4" />} title="Phone" value={business.phone || getSocialValue(business.socialLinks, "PHONE") || "Not set"} /><OverviewCard icon={<Package className="h-4 w-4" />} title="Active products" value={`${activeProductCount}/${productCapacity.maxActiveProducts}`} detail={`${remainingProductSlots} slots remaining`} /><OverviewCard icon={<Store className="h-4 w-4" />} title="Availability" value={formatAvailability(business.availability)} /></div>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3"><OverviewCard icon={<MapPin className="h-4 w-4" />} title="Business address" value={business.location?.area || "Not set"} detail={business.location?.address || "Add your street address to help customers find you."} /><OverviewCard icon={<Package className="h-4 w-4" />} title="Active products" value={`${activeProductCount}/${productCapacity.maxActiveProducts}`} detail={`${remainingProductSlots} slots remaining`} /><OverviewCard icon={<Store className="h-4 w-4" />} title="Availability" value={formatAvailability(business.availability)} /></div>
             {business.categories.length > 0 && <div className="mt-5"><p className="text-[10px] font-bold uppercase tracking-[0.12em] text-gray-400">Business categories</p><div className="mt-2 flex flex-wrap gap-2">{business.categories.map(({ category }) => <span key={category.id} className="rounded-full border border-[var(--rm-border)] bg-white px-3 py-1.5 text-xs font-medium text-gray-700">{category.name}</span>)}</div></div>}
-            <div className="mt-5 rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-start gap-3">{business.showContactInfo === true ? <Globe className="mt-0.5 h-5 w-5 shrink-0 text-[var(--rm-green)]" /> : <LockKeyhole className="mt-0.5 h-5 w-5 shrink-0 text-[var(--rm-coral-dark)]" />}<div><h3 className="text-sm font-bold">Contact information visibility</h3><p className="mt-1 text-xs leading-5 text-gray-500">{business.showContactInfo === true ? "Your contact links are set to public visibility." : "Your contact links are private and should not be shown to public visitors."}</p></div></div><span className={`inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] font-bold ${business.showContactInfo === true ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-[var(--rm-red-bg)] text-[var(--rm-coral-dark)]"}`}>{business.showContactInfo === true ? "PUBLIC" : "PRIVATE"}</span></div></div>
-            <div className="mt-5 border-t border-[var(--rm-border)] pt-5"><p className="text-[10px] font-bold uppercase tracking-[0.12em] text-gray-400">Contact & social links</p>{business.socialLinks.length ? <><p className="mt-1 text-[11px] text-gray-400">These are your saved contact details. Public visitors should only receive them when visibility is enabled.</p><div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{business.socialLinks.map((link) => <div key={link.id} className="min-w-0 rounded-[var(--rm-radius-md)] border border-[var(--rm-border)] bg-white p-4"><p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">{SOCIAL_PLATFORMS.find((p) => p.value === link.platform)?.label ?? link.platform}</p><p className="mt-2 break-words text-sm font-semibold text-gray-800">{link.handle}</p></div>)}</div></> : <p className="mt-2 text-xs text-gray-500">No contact or social links have been added yet.</p>}</div>
+            <div className="mt-5 rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4"><div className="flex items-start gap-3"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--rm-coral-dark)]"/><div><h3 className="text-sm font-bold">Public contact details are managed by ReMarket</h3><p className="mt-1 text-xs leading-5 text-gray-500">Your personal phone number and social media handles are not displayed to buyers. ReMarket administrators manage the public contact numbers shown on your business page.</p></div></div></div>
             <div className="mt-6 border-t border-[var(--rm-border)] pt-5"><div className="rounded-2xl border border-[#F1D5D0] bg-[#FFF9F7] p-4"><div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex min-w-0 items-start gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--rm-red-bg)] text-[var(--rm-red)]"><AlertTriangle className="h-5 w-5" /></div><div><h3 className="text-sm font-bold">Business deletion</h3><p className="mt-1 max-w-[650px] text-xs leading-5 text-gray-500">Deletion requires admin approval. Submitting a request does not remove your business immediately.</p></div></div>{deletionRequest && <span className={`shrink-0 rounded-full px-3 py-1.5 text-[10px] font-bold ${getStatusClasses(deletionRequest.status)}`}>{deletionRequest.status}</span>}</div>
               {deletionRequest?.status === "PENDING" && <p className="mt-3 text-xs text-[var(--rm-yellow)]">Your request is waiting for admin review.</p>}{deletionRequest?.status === "APPROVED" && <p className="mt-3 text-xs text-[#3566B8]">Your deletion request was approved by an admin.</p>}{deletionRequest?.status === "REJECTED" && <p className="mt-3 text-xs text-[var(--rm-red)]">Your previous request was rejected. You may submit a new request.</p>}
               {(!deletionRequest || deletionRequest.status === "REJECTED") && <button type="button" onClick={openDeletionForm} className={`${secondaryButtonClass} mt-4 !border-[#E5B9B1] !text-[var(--rm-red)]`}><Trash2 className="h-4 w-4" /> Request business deletion</button>}
@@ -947,7 +906,7 @@ export default function SellerDashboard() {
 
           <SellerCommerceOverview />
 
-          {editingBusiness && <section ref={businessEditorRef} id="business-editor" className="rm-panel mt-5 scroll-mt-24 overflow-hidden"><div className="flex flex-col gap-3 border-b border-[var(--rm-border)] px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--rm-coral)]">Business settings</p><h2 className="mt-1 text-lg font-bold">Edit your business</h2><p className="mt-1 text-xs text-gray-500">Update the information customers see on ReMarket.</p></div><button type="button" onClick={cancelEditingBusiness} disabled={savingBusiness} className={secondaryButtonClass}><X className="h-4 w-4" /> Cancel</button></div><form onSubmit={updateBusiness} className="space-y-5 px-5 py-6 sm:px-6"><div className="grid gap-5 sm:grid-cols-2"><FormInput id="edit-business-name" label="Business name" value={businessForm.name} onChange={(v) => updateBusinessField("name", v)} maxLength={150} required disabled={savingBusiness} /><FormInput id="edit-owner-name" label="Owner name" value={businessForm.ownerName} onChange={(v) => updateBusinessField("ownerName", v)} maxLength={100} disabled={savingBusiness} /></div><div><label htmlFor="edit-description" className={labelClass}>Description</label><textarea id="edit-description" className="rm-textarea w-full resize-y" value={businessForm.description} onChange={(e) => updateBusinessField("description", e.target.value)} rows={3} maxLength={2000} disabled={savingBusiness} /></div>{businessLocationFields("edit")}<div className="rounded-2xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4"><p className="text-xs font-bold">Contact & social links</p><p className="mt-1 text-[10px] leading-5 text-gray-500">Add useful ways for customers to reach your business.</p><div className="mt-4">{socialFields("edit")}</div></div><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4"><CategorySelect id="edit-category" value={businessForm.categoryId} categories={businessCategories} mode="business" onChange={(v) => { updateBusinessField("categoryId", v); setCategoryChanged(true); }} disabled={savingBusiness} /><AvailabilitySelect id="edit-availability" value={businessForm.availability} onChange={(v) => updateBusinessField("availability", v)} disabled={savingBusiness} /></div><div className="flex justify-end border-t border-[var(--rm-border)] pt-5"><button type="submit" disabled={savingBusiness} className={`${primaryButtonClass} min-h-12 w-full px-6 text-sm sm:w-auto`}>{savingBusiness ? <><LoaderCircle className="h-4 w-4 animate-spin" /> Saving...</> : <><CheckCircle2 className="h-4 w-4" /> Save changes</>}</button></div></form></section>}
+          {editingBusiness && <section ref={businessEditorRef} id="business-editor" className="rm-panel mt-5 scroll-mt-24 overflow-hidden"><div className="flex flex-col gap-3 border-b border-[var(--rm-border)] px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--rm-coral)]">Business settings</p><h2 className="mt-1 text-lg font-bold">Edit your business</h2><p className="mt-1 text-xs text-gray-500">Update the information customers see on ReMarket.</p></div><button type="button" onClick={cancelEditingBusiness} disabled={savingBusiness} className={secondaryButtonClass}><X className="h-4 w-4" /> Cancel</button></div><form onSubmit={updateBusiness} className="space-y-5 px-5 py-6 sm:px-6"><div className="grid gap-5 sm:grid-cols-2"><FormInput id="edit-business-name" label="Business name" value={businessForm.name} onChange={(v) => updateBusinessField("name", v)} maxLength={150} required disabled={savingBusiness} /><FormInput id="edit-owner-name" label="Owner name" value={businessForm.ownerName} onChange={(v) => updateBusinessField("ownerName", v)} maxLength={100} disabled={savingBusiness} /></div><div><label htmlFor="edit-description" className={labelClass}>Description</label><textarea id="edit-description" className="rm-textarea w-full resize-y" value={businessForm.description} onChange={(e) => updateBusinessField("description", e.target.value)} rows={3} maxLength={2000} disabled={savingBusiness} /></div>{businessLocationFields("edit")}<div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4"><CategorySelect id="edit-category" value={businessForm.categoryId} categories={businessCategories} mode="business" onChange={(v) => { updateBusinessField("categoryId", v); setCategoryChanged(true); }} disabled={savingBusiness} /><AvailabilitySelect id="edit-availability" value={businessForm.availability} onChange={(v) => updateBusinessField("availability", v)} disabled={savingBusiness} /></div><div className="flex justify-end border-t border-[var(--rm-border)] pt-5"><button type="submit" disabled={savingBusiness} className={`${primaryButtonClass} min-h-12 w-full px-6 text-sm sm:w-auto`}>{savingBusiness ? <><LoaderCircle className="h-4 w-4 animate-spin" /> Saving...</> : <><CheckCircle2 className="h-4 w-4" /> Save changes</>}</button></div></form></section>}
 
           <section id="products-section" className="rm-panel mt-5 scroll-mt-24 overflow-hidden">
             <div className="border-b border-[var(--rm-border)] px-5 py-5 sm:px-6"><div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--rm-coral)]">Product management</p><h2 className="mt-1 text-lg font-bold">Your products</h2><p className="mt-1 text-xs leading-5 text-gray-500">Manage your product listings, selling prices, discounts, availability and stock quantities.</p></div><button type="button" onClick={showProductForm ? closeProductForm : openProductForm} disabled={(reachedProductLimit && !showProductForm) || editingBusiness} className={`${primaryButtonClass} min-h-11 shrink-0 disabled:bg-gray-200 disabled:text-gray-500`}>{showProductForm ? <><X className="h-4 w-4" /> Close form</> : <><Plus className="h-4 w-4" /> Add product</>}</button></div>
@@ -996,9 +955,6 @@ export default function SellerDashboard() {
 
 function OverviewCard({ icon, title, value, detail }: { icon: ReactNode; title: string; value: string; detail?: string }) {
   return <div className="min-w-0 rounded-[var(--rm-radius-md)] border border-[var(--rm-border)] bg-white p-4"><div className="flex items-center gap-2 text-gray-400">{icon}<span className="text-[10px] font-semibold uppercase tracking-wide">{title}</span></div><p className="mt-2 break-words text-sm font-semibold text-gray-800">{value}</p>{detail && <p className="mt-1 break-words text-[11px] leading-5 text-gray-500">{detail}</p>}</div>;
-}
-function ContactVisibility({ id, value, onChange, disabled }: { id: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
-  return <div className="mt-2 rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-4 sm:col-span-2"><div className="flex items-start gap-3"><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${value ? "bg-[var(--rm-green-bg)] text-[var(--rm-green)]" : "bg-[var(--rm-red-bg)] text-[var(--rm-coral-dark)]"}`}>{value ? <Globe className="h-5 w-5" /> : <LockKeyhole className="h-5 w-5" />}</div><div className="min-w-0 flex-1"><label htmlFor={id} className="block cursor-pointer text-sm font-bold text-[var(--rm-ink)]">Show contact information publicly</label><p className="mt-1 text-xs leading-5 text-gray-500">Allow customers visiting your public business page to see your phone number and contact links.</p><p className="mt-2 text-[10px] font-semibold text-[var(--rm-coral-dark)]">Contact information is private by default.</p></div><input id={id} type="checkbox" checked={value} onChange={(event) => onChange(event.target.checked)} disabled={disabled} className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--rm-coral)]" /></div></div>;
 }
 function FormInput({ id, label, value, onChange, type = "text", placeholder, required, disabled, maxLength, min, max, step, help }: { id: string; label: string; value: string; onChange: (value: string) => void; type?: string; placeholder?: string; required?: boolean; disabled?: boolean; maxLength?: number; min?: string; max?: string; step?: string; help?: string }) {
   return <div><label htmlFor={id} className={labelClass}>{label} {required && <span className="text-[var(--rm-coral)]">*</span>}</label><input id={id} className={inputClass} type={type} min={min} max={max} step={step} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} required={required} disabled={disabled} maxLength={maxLength} />{help && <p className="mt-1 text-[10px] leading-4 text-gray-400">{help}</p>}</div>;

@@ -24,7 +24,7 @@ type ProductAvailability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 
 type ProductImage = { id: string; url: string; sortOrder: number };
 type ProductCategory = { id: string; name: string; parent?: { id: string; name: string } | null } | null;
-type SocialLink = { id: string; platform: string; handle: string };
+type PublicContact = { id: string; label: string; phone: string; whatsappEnabled: boolean };
 type RelatedProduct = {
   id: string;
   name: string;
@@ -62,9 +62,8 @@ type ProductDetails = {
     imageUrl: string | null;
     verification: string;
     verified: boolean;
-    showContactInfo: boolean;
     location: { area: string; street?: string | null; address?: string | null } | null;
-    socialLinks: SocialLink[];
+    publicContacts: PublicContact[];
   };
 };
 
@@ -103,10 +102,10 @@ function safeProduct(value: unknown): ProductDetails | null {
         address: typeof seller.location.address === "string" ? seller.location.address : null,
       }
     : null;
-  const socialLinks = Array.isArray(seller.socialLinks)
-    ? seller.socialLinks.flatMap((item, index) => {
-        if (!isRecord(item) || typeof item.platform !== "string" || typeof item.handle !== "string") return [];
-        return [{ id: typeof item.id === "string" ? item.id : `social-${index}`, platform: item.platform, handle: item.handle }];
+  const publicContacts = Array.isArray(seller.publicContacts)
+    ? seller.publicContacts.flatMap((item) => {
+        if (!isRecord(item) || typeof item.id !== "string" || typeof item.label !== "string" || typeof item.phone !== "string") return [];
+        return [{ id: item.id, label: item.label, phone: item.phone, whatsappEnabled: item.whatsappEnabled === true }];
       })
     : [];
   const categoryRaw = isRecord(value.category) ? value.category : null;
@@ -143,9 +142,8 @@ function safeProduct(value: unknown): ProductDetails | null {
       imageUrl: typeof seller.imageUrl === "string" ? seller.imageUrl : null,
       verification: typeof seller.verification === "string" ? seller.verification : "UNVERIFIED",
       verified: seller.verified === true,
-      showContactInfo: seller.showContactInfo === true,
       location,
-      socialLinks,
+      publicContacts,
     },
   };
 }
@@ -171,17 +169,7 @@ function safeRelated(value: unknown): RelatedProduct[] {
   });
 }
 
-function contactHref(link: SocialLink): string | null {
-  const value = link.handle.trim();
-  if (!value) return null;
-  if (link.platform === "WHATSAPP") {
-    const digits = value.replace(/\D/g, "");
-    return digits ? `https://wa.me/${digits}` : null;
-  }
-  if (link.platform === "PHONE") return `tel:${value}`;
-  if (/^https:\/\//i.test(value)) return value;
-  return null;
-}
+
 
 export default function ProductDetailsClient({ productId }: { productId: string }) {
   const [product, setProduct] = useState<ProductDetails | null>(null);
@@ -321,11 +309,8 @@ export default function ProductDetailsClient({ productId }: { productId: string 
                     </div>
                     <Link href={`/seller/${encodeURIComponent(product.seller.id)}`} className="rm-button rm-button-secondary shrink-0">View store</Link>
                   </div>
-                  {product.seller.location?.area && <p className="mt-4 flex items-center gap-2 text-xs text-[var(--rm-muted)]"><MapPin className="h-4 w-4 shrink-0 text-[var(--rm-coral)]" />{product.seller.location.area}{product.seller.showContactInfo && product.seller.location.street ? ` · ${product.seller.location.street}` : ""}</p>}
-                  {product.seller.showContactInfo && product.seller.socialLinks.map((link) => {
-                    const href = contactHref(link);
-                    return href ? <a key={link.id} href={href} target={href.startsWith("http") ? "_blank" : undefined} rel={href.startsWith("http") ? "noopener noreferrer" : undefined} className="mt-3 mr-2 inline-flex rounded-lg border border-[var(--rm-border)] px-3 py-2 text-xs font-bold text-[var(--rm-coral-dark)] hover:bg-[var(--rm-coral-soft)]">{link.platform === "WHATSAPP" ? "WhatsApp" : link.platform === "PHONE" ? "Call seller" : link.platform}</a> : null;
-                  })}
+                  {product.seller.location?.area && <p className="mt-4 flex items-center gap-2 text-xs text-[var(--rm-muted)]"><MapPin className="h-4 w-4 shrink-0 text-[var(--rm-coral)]" />{product.seller.location.area}{product.seller.location.street ? ` · ${product.seller.location.street}` : ""}</p>}
+                  {product.seller.publicContacts.length > 0 && <div className="mt-4 border-t border-[var(--rm-border)] pt-3"><p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[var(--rm-muted)]">Contact ReMarket</p><div className="flex flex-wrap gap-2">{product.seller.publicContacts.map((contact) => <div key={contact.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--rm-surface-muted)] px-3 py-2"><span className="text-[10px] font-semibold text-[var(--rm-muted)]">{contact.label}</span><a href={`tel:${contact.phone}`} className="text-xs font-extrabold text-[var(--rm-coral-dark)]">{contact.phone}</a>{contact.whatsappEnabled && <a href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-[var(--rm-green)]">WhatsApp</a>}</div>)}</div></div>}
                 </div>
               </section>
             </div>

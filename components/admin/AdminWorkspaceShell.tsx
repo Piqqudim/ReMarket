@@ -16,6 +16,7 @@ import {
   Menu,
   Megaphone,
   Package,
+  Phone,
   ShieldCheck,
   ShoppingCart,
   Star,
@@ -42,6 +43,7 @@ const NAV_GROUPS: Array<{
     label: "Marketplace",
     items: [
       { label: "Businesses", href: "/admin/businesses", icon: Store },
+      { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
       { label: "Sellers", href: "/admin/sellers", icon: UserRound },
       { label: "Buyers", href: "/admin/buyers", icon: Users },
       { label: "Products", href: "/admin/products", icon: Package },

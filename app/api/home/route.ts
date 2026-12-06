@@ -15,8 +15,6 @@ const homeSellerSelect = {
   imageUrl: true,
   availability: true,
   verification: true,
-  showContactInfo: true,
-  phone: true,
   location: {
     select: {
       id: true,
@@ -37,13 +35,6 @@ const homeSellerSelect = {
           name: true,
         },
       },
-    },
-  },
-  socialLinks: {
-    select: {
-      id: true,
-      platform: true,
-      handle: true,
     },
   },
 } satisfies Prisma.BusinessSelect;
@@ -142,65 +133,7 @@ function responseHeaders(baseHeaders?: HeadersInit): Headers {
   return headers;
 }
 
-function normalizeNigerianPhone(value: string): string {
-  let clean = value.trim().replace(/[^\d+]/g, "");
-
-  if (!clean) return "";
-  if (clean.startsWith("00")) clean = clean.slice(2);
-  if (clean.startsWith("+")) clean = clean.slice(1);
-  if (clean.startsWith("234")) return `+${clean}`;
-  if (clean.startsWith("0")) return `+234${clean.slice(1)}`;
-
-  return `+234${clean}`;
-}
-
-function normalizeSocialHandle(
-  platform: string,
-  handle: string,
-): string {
-  const clean = handle.trim();
-  if (!clean) return "";
-
-  if (platform === "PHONE" || platform === "WHATSAPP") {
-    if (
-      clean.startsWith("http://") ||
-      clean.startsWith("https://")
-    ) {
-      return clean;
-    }
-
-    return normalizeNigerianPhone(clean);
-  }
-
-  return clean;
-}
-
 function formatSeller(business: HomeSeller) {
-  const showContactInfo = business.showContactInfo === true;
-
-  const socialLinks = showContactInfo
-    ? business.socialLinks.map((link) => ({
-        id: link.id,
-        platform: link.platform,
-        handle: normalizeSocialHandle(
-          link.platform,
-          link.handle,
-        ),
-      }))
-    : [];
-
-  if (
-    showContactInfo &&
-    business.phone &&
-    !socialLinks.some((link) => link.platform === "PHONE")
-  ) {
-    socialLinks.push({
-      id: `legacy-phone-${business.id}`,
-      platform: "PHONE",
-      handle: normalizeNigerianPhone(business.phone),
-    });
-  }
-
   const categories = business.categories.map(
     (item) => item.category.name,
   );
@@ -213,7 +146,6 @@ function formatSeller(business: HomeSeller) {
     availability: business.availability,
     verification: business.verification,
     verified: business.verification === "VERIFIED",
-    showContactInfo,
     location: business.location
       ? {
           id: business.location.id,
@@ -225,7 +157,6 @@ function formatSeller(business: HomeSeller) {
       : null,
     categories,
     category: categories[0] ?? "Uncategorised",
-    socialLinks,
   };
 }
 
