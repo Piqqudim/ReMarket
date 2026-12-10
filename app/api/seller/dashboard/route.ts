@@ -247,7 +247,7 @@ export async function GET() {
                 id: "desc",
               },
             ],
-            take: 5,
+            take: 50,
             select: {
               id: true,
               provider: true,
@@ -266,6 +266,9 @@ export async function GET() {
               deliveredAt: true,
               cancelledAt: true,
               failureReason: true,
+              quotePackage: {
+                select: { parcelNumber: true, categoryName: true },
+              },
               createdAt: true,
               updatedAt: true,
             },
@@ -291,6 +294,14 @@ export async function GET() {
                 select: {
                   id: true,
                   name: true,
+                },
+              },
+              deliveryQuote: {
+                select: {
+                  packages: {
+                    where: { businessId },
+                    select: { id: true },
+                  },
                 },
               },
               payments: {
@@ -357,6 +368,7 @@ export async function GET() {
       const {
         paidAt,
         payments,
+        deliveryQuote,
         ...publicOrderFields
       } = sellerOrder.order;
 
@@ -368,6 +380,7 @@ export async function GET() {
 
       return {
         ...sellerOrder,
+        deliveryParcelCount: deliveryQuote?.packages.length ?? 0,
         order: {
           ...publicOrderFields,
           paymentVerified,

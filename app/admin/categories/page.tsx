@@ -57,6 +57,7 @@ import {
   getCategoryIcon,
   type ReMarketCategory,
 } from "@/lib/categories";
+import { SHIPBUBBLE_PACKAGE_CATEGORIES } from "@/lib/shipbubble-categories";
 
 type Category = {
   id: string;
@@ -65,6 +66,7 @@ type Category = {
   imageUrl: string | null;
   parentId: string | null;
   isActive: boolean;
+  shipbubbleCategoryId: number | null;
   sortOrder: number;
   _count: {
     business: number;
@@ -163,6 +165,7 @@ function normalizeCategory(value: unknown): Category | null {
     imageUrl: typeof value.imageUrl === "string" && value.imageUrl.trim() ? value.imageUrl.trim() : null,
     parentId: typeof value.parentId === "string" && value.parentId.trim() ? value.parentId : null,
     isActive: typeof value.isActive === "boolean" ? value.isActive : true,
+    shipbubbleCategoryId: typeof value.shipbubbleCategoryId === "number" && Number.isSafeInteger(value.shipbubbleCategoryId) ? value.shipbubbleCategoryId : null,
     sortOrder: nonNegativeInteger(value.sortOrder),
     _count: {
       business: nonNegativeInteger(count.business),
@@ -180,6 +183,7 @@ function createFallbackAdminCategories(): Category[] {
     imageUrl: null,
     parentId: null,
     isActive: true,
+    shipbubbleCategoryId: null,
     sortOrder: index,
     _count: { business: 0, products: 0, requests: 0 },
   }));
@@ -223,6 +227,7 @@ export default function AdminCategoriesPage() {
   const [parentId, setParentId] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [isActive, setIsActive] = useState(true);
+  const [shipbubbleCategoryId, setShipbubbleCategoryId] = useState("");
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [usingFallback, setUsingFallback] = useState(false);
@@ -319,6 +324,7 @@ export default function AdminCategoriesPage() {
     setParentId("");
     setSortOrder(String(categories.length));
     setIsActive(true);
+    setShipbubbleCategoryId("");
     setShowIconPicker(false);
     setError("");
     setEditorOpen(false);
@@ -333,6 +339,7 @@ export default function AdminCategoriesPage() {
     setParentId(category.parentId ?? "");
     setSortOrder(String(category.sortOrder));
     setIsActive(category.isActive);
+    setShipbubbleCategoryId(category.shipbubbleCategoryId === null ? "" : String(category.shipbubbleCategoryId));
     setShowIconPicker(false);
     setEditorOpen(true);
     setError("");
@@ -378,6 +385,7 @@ export default function AdminCategoriesPage() {
         imageUrl: imageUrl.trim() || null,
         sortOrder: parsedSortOrder,
         isActive,
+        shipbubbleCategoryId: shipbubbleCategoryId ? Number(shipbubbleCategoryId) : null,
       };
       // Do not resend an unchanged parentId. This allows an existing inactive
       // child under an inactive parent to have its other fields edited safely.
@@ -631,6 +639,7 @@ export default function AdminCategoriesPage() {
                               {totalUsage === 0 && !usingFallback && <span className="rounded-full bg-amber-50 px-2 py-1 text-[9px] font-extrabold text-amber-700">NO ACTIVITY</span>}
                             </div>
                             <p className="mt-1.5 text-[11px] leading-4 text-[#9B9085]">{category.parentId ? `Subcategory of ${categoryNameById.get(category.parentId) ?? "another category"}` : "Top-level category"} <span className="px-1">·</span> Order {category.sortOrder}</p>
+                            <p className="mt-1 text-[10px] font-semibold text-[#8A6B5D]">{category.shipbubbleCategoryId ? `Shipbubble ID: ${category.shipbubbleCategoryId}` : category.parentId ? "Shipbubble mapping inherited from parent or default" : "Uses default Shipbubble category unless mapped"}</p>
                           </div>
                         </div>
 
@@ -707,6 +716,15 @@ export default function AdminCategoriesPage() {
                   </select>
                   <p className="mt-1.5 text-[10px] leading-4 text-[#9A8E83]">{editingCategoryHasChildren ? "This category has subcategories and must remain top-level." : "Choose a parent to make this a subcategory. Only two levels are supported."}</p>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="category-shipbubble" className="text-xs font-bold text-[#4D453E]">Shipbubble package category <span className="font-normal text-[#9A8E83]">(optional)</span></label>
+                <select id="category-shipbubble" value={shipbubbleCategoryId} onChange={(event) => setShipbubbleCategoryId(event.target.value)} disabled={usingFallback || saving} className="mt-2 h-11 w-full rounded-xl border border-[#E6DED5] bg-white px-3.5 text-sm text-[#17202A] outline-none transition focus:border-[#FF947C] focus:ring-4 focus:ring-[#FF5A36]/10 disabled:bg-[#F4F0EB]">
+                  <option value="">{parentId ? "Inherit parent mapping / use default fallback" : "Not mapped — use default fallback"}</option>
+                  {SHIPBUBBLE_PACKAGE_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.id}</option>)}
+                </select>
+                <p className="mt-1.5 text-xs leading-5 text-[#786D63]">Map this ReMarket category to a Shipbubble parcel type. An unmapped subcategory inherits its parent's mapping; otherwise ReMarket uses SHIPBUBBLE_DEFAULT_CATEGORY_ID.</p>
               </div>
 
               <div>

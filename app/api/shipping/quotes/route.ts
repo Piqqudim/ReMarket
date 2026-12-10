@@ -10,9 +10,9 @@ import {
   ShipbubbleError,
   validateShipbubbleAddress,
   type ShipbubblePackageItem,
-  type ShipbubbleRate,
 } from "@/lib/shipbubble";
 import { prisma } from "@/lib/prisma";
+import { getMappedShipbubbleCategoryId, getShipbubbleCategoryName } from "@/lib/shipbubble-categories";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -60,6 +60,7 @@ type PackItem = {
   lengthCm: number;
   widthCm: number;
   heightCm: number;
+  shipbubbleCategoryId: number;
 };
 
 type SellerPackage = {
@@ -68,6 +69,9 @@ type SellerPackage = {
   sellerId: string;
   senderAddressCode: number;
   subtotal: number;
+  categoryId: number;
+  categoryName: string;
+  parcelNumber: number;
   items: PackItem[];
 };
 
@@ -354,6 +358,14 @@ export async function POST(request: Request) {
                 shippingLengthCm: true,
                 shippingWidthCm: true,
                 shippingHeightCm: true,
+                category: {
+                  select: {
+                    id: true,
+                    name: true,
+                    shipbubbleCategoryId: true,
+                    parent: { select: { id: true, name: true, shipbubbleCategoryId: true } },
+                  },
+                },
                 business: {
                   select: {
                     id: true,
@@ -375,6 +387,8 @@ export async function POST(request: Request) {
     if (!cart || cart.items.length === 0) throw new QuoteRouteError("Your cart is empty.", 400);
 
     const groups = new Map<string, SellerPackage>();
+    const parcelCounters = new Map<string, number>();
+    let defaultCategoryId: number | null = null;
     let itemsSubtotal = 0;
     const fingerprintLines = [];
 
@@ -418,6 +432,12 @@ export async function POST(request: Request) {
       itemsSubtotal += lineTotal;
       if (!Number.isSafeInteger(itemsSubtotal) || itemsSubtotal > MAX_ORDER_TOTAL) throw new QuoteRouteError("Your order total exceeds the supported amount.", 400);
 
+      const mappedCategoryId = getMappedShipbubbleCategoryId(product.category);
+      const shipbubbleCategoryId = mappedCategoryId ?? (defaultCategoryId ??= getShipbubbleDefaultCategoryId());
+      const shipbubbleCategoryName = getShipbubbleCategoryName(shipbubbleCategoryId)
+        ?? product.category?.name
+        ?? "Default package category";
+
       const packItem: PackItem = {
         productId: product.id,
         productName: product.name,
@@ -428,19 +448,30 @@ export async function POST(request: Request) {
         lengthCm: product.shippingLengthCm as number,
         widthCm: product.shippingWidthCm as number,
         heightCm: product.shippingHeightCm as number,
+        shipbubbleCategoryId,
       };
 
-      const group = groups.get(business.id) ?? {
-        businessId: business.id,
-        businessName: business.name,
-        sellerId: seller.id,
-        senderAddressCode: business.shipbubblePickupAddressCode,
-        subtotal: 0,
-        items: [],
-      };
+      const groupKey = `${business.id}:${shipbubbleCategoryId}`;
+      let group = groups.get(groupKey);
+      if (!group) {
+        const parcelNumber = (parcelCounters.get(business.id) ?? 0) + 1;
+        parcelCounters.set(business.id, parcelNumber);
+        group = {
+          businessId: business.id,
+          businessName: business.name,
+          sellerId: seller.id,
+          senderAddressCode: business.shipbubblePickupAddressCode,
+          subtotal: 0,
+          categoryId: shipbubbleCategoryId,
+          categoryName: shipbubbleCategoryName,
+          parcelNumber,
+          items: [],
+        };
+      }
+
       group.subtotal += lineTotal;
       group.items.push(packItem);
-      groups.set(business.id, group);
+      groups.set(groupKey, group);
 
       fingerprintLines.push({
         productId: product.id,
@@ -453,6 +484,7 @@ export async function POST(request: Request) {
         lengthCm: product.shippingLengthCm as number,
         widthCm: product.shippingWidthCm as number,
         heightCm: product.shippingHeightCm as number,
+        shipbubbleCategoryId,
       });
     }
 
@@ -473,7 +505,6 @@ export async function POST(request: Request) {
       address: combinedReceiverAddress,
     });
 
-    const categoryId = getShipbubbleDefaultCategoryId();
     const pickupDate = nextPickupDate();
     const quoteExpiresAt = new Date(Date.now() + QUOTE_TTL_DAYS * 24 * 60 * 60 * 1000);
     const packagesToCreate: Array<{
@@ -482,6 +513,9 @@ export async function POST(request: Request) {
       senderAddressCode: number;
       requestToken: string;
       categoryId: number;
+      categoryName: string;
+      parcelNumber: number;
+      itemsSnapshot: Prisma.InputJsonValue;
       packageWeightKg: number;
       packageLengthCm: number;
       packageWidthCm: number;
@@ -508,7 +542,7 @@ export async function POST(request: Request) {
         senderAddressCode: group.senderAddressCode,
         receiverAddressCode: receiver.addressCode,
         pickupDate,
-        categoryId,
+        categoryId: group.categoryId,
         packageItems,
         packageDimension: {
           length: dimensions.length,
@@ -533,7 +567,20 @@ export async function POST(request: Request) {
         sellerId: group.sellerId,
         senderAddressCode: group.senderAddressCode,
         requestToken: ratesResponse.request_token,
-        categoryId,
+        categoryId: group.categoryId,
+        categoryName: group.categoryName,
+        parcelNumber: group.parcelNumber,
+        itemsSnapshot: group.items.map((item) => ({
+          productId: item.productId,
+          productName: item.productName,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          weightKg: item.weightKg,
+          lengthCm: item.lengthCm,
+          widthCm: item.widthCm,
+          heightCm: item.heightCm,
+          shipbubbleCategoryId: item.shipbubbleCategoryId,
+        })) as unknown as Prisma.InputJsonValue,
         packageWeightKg: dimensions.weight,
         packageLengthCm: dimensions.length,
         packageWidthCm: dimensions.width,
@@ -578,6 +625,9 @@ export async function POST(request: Request) {
             senderAddressCode: pack.senderAddressCode,
             requestToken: pack.requestToken,
             categoryId: pack.categoryId,
+            categoryName: pack.categoryName,
+            parcelNumber: pack.parcelNumber,
+            itemsSnapshot: pack.itemsSnapshot,
             packageWeightKg: pack.packageWeightKg,
             packageLengthCm: pack.packageLengthCm,
             packageWidthCm: pack.packageWidthCm,
@@ -606,12 +656,19 @@ export async function POST(request: Request) {
           id: pack.id,
           businessId: pack.businessId,
           businessName: pack.business.name,
-          items: groups.get(pack.businessId)?.items.map((item) => ({
+          parcelNumber: pack.parcelNumber,
+          categoryId: pack.categoryId,
+          categoryName: pack.categoryName,
+          items: groups.get(`${pack.businessId}:${pack.categoryId}`)?.items.map((item) => ({
             productId: item.productId,
             productName: item.productName,
             quantity: item.quantity,
           })) ?? [],
-          rates: packagesToCreate.find((created) => created.businessId === pack.businessId)?.rates ?? [],
+          rates: packagesToCreate.find((created) =>
+            created.businessId === pack.businessId &&
+            created.categoryId === pack.categoryId &&
+            created.parcelNumber === pack.parcelNumber
+          )?.rates ?? [],
         })),
       },
     }, { status: 201, headers: noStore });

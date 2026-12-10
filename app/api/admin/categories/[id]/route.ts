@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { writeAdminAuditLog } from "@/lib/admin-audit";
+import { isShipbubbleCategoryId } from "@/lib/shipbubble-categories";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -16,6 +17,7 @@ type CategoryUpdateData = {
   parentId?: string | null;
   sortOrder?: number;
   isActive?: boolean;
+  shipbubbleCategoryId?: number | null;
 };
 
 const MAX_CATEGORY_ID_LENGTH = 100;
@@ -117,6 +119,7 @@ function categorySnapshot(category: {
   parentId: string | null;
   sortOrder: number;
   isActive: boolean;
+  shipbubbleCategoryId: number | null;
 }): Prisma.InputJsonValue {
   return {
     id: category.id,
@@ -126,6 +129,7 @@ function categorySnapshot(category: {
     parentId: category.parentId,
     sortOrder: category.sortOrder,
     isActive: category.isActive,
+    shipbubbleCategoryId: category.shipbubbleCategoryId,
   };
 }
 
@@ -161,6 +165,7 @@ export async function PATCH(
     "parentId",
     "sortOrder",
     "isActive",
+    "shipbubbleCategoryId",
   ]);
   const unsupportedFields = Object.keys(body).filter((key) => !allowedFields.has(key));
   if (unsupportedFields.length) {
@@ -218,6 +223,20 @@ export async function PATCH(
     data.isActive = body.isActive;
   }
 
+  if (body.shipbubbleCategoryId !== undefined) {
+    if (body.shipbubbleCategoryId === null || body.shipbubbleCategoryId === "") {
+      data.shipbubbleCategoryId = null;
+    } else {
+      const parsed = typeof body.shipbubbleCategoryId === "number"
+        ? body.shipbubbleCategoryId
+        : Number(body.shipbubbleCategoryId);
+      if (!isShipbubbleCategoryId(parsed)) {
+        return jsonError("Choose a valid Shipbubble package category.", 400);
+      }
+      data.shipbubbleCategoryId = parsed;
+    }
+  }
+
   if (!Object.keys(data).length) {
     return jsonError("No supported changes were provided.", 400);
   }
@@ -235,6 +254,7 @@ export async function PATCH(
             parentId: true,
             sortOrder: true,
             isActive: true,
+            shipbubbleCategoryId: true,
           },
         });
 
@@ -314,6 +334,7 @@ export async function PATCH(
                 imageUrl: true,
                 isActive: true,
                 sortOrder: true,
+                shipbubbleCategoryId: true,
               },
             },
             children: {
@@ -325,6 +346,7 @@ export async function PATCH(
                 parentId: true,
                 isActive: true,
                 sortOrder: true,
+                shipbubbleCategoryId: true,
               },
               orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
             },

@@ -284,6 +284,14 @@ export async function GET(request: NextRequest) {
               deliveryState: true,
               deliveryLandmark: true,
               deliveryNotes: true,
+              deliveryQuote: {
+                select: {
+                  packages: {
+                    where: { businessId: business.id },
+                    select: { id: true },
+                  },
+                },
+              },
             },
           },
 
@@ -313,7 +321,7 @@ export async function GET(request: NextRequest) {
           },
           shipments: {
             orderBy: { createdAt: "desc" },
-            take: 5,
+            take: 50,
             select: {
               id: true,
               status: true,
@@ -329,6 +337,10 @@ export async function GET(request: NextRequest) {
               inTransitAt: true,
               deliveredAt: true,
               failureReason: true,
+              providerOrderId: true,
+              quotePackage: {
+                select: { parcelNumber: true, categoryName: true },
+              },
               trackingEvents: {
                 orderBy: { createdAt: "desc" },
                 take: 30,
@@ -369,9 +381,18 @@ export async function GET(request: NextRequest) {
      * --------------------------------------------------
      */
 
+    const ordersWithDeliveryCounts = orders.map((sellerOrder) => {
+      const { deliveryQuote, ...publicOrder } = sellerOrder.order;
+      return {
+        ...sellerOrder,
+        deliveryParcelCount: deliveryQuote?.packages.length ?? 0,
+        order: publicOrder,
+      };
+    });
+
     return NextResponse.json(
       {
-        orders,
+        orders: ordersWithDeliveryCounts,
         statusCounts: Object.fromEntries(statusGroups.map((item) => [item.status, item._count._all])),
         search: searchTerm,
 

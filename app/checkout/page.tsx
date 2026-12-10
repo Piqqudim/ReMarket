@@ -102,9 +102,12 @@ type CourierRate = {
 };
 
 type DeliveryQuotePackage = {
-  id?: string;
+  id: string;
   businessId: string;
   businessName: string;
+  parcelNumber: number;
+  categoryId: number;
+  categoryName: string | null;
   items: Array<{ productId: string; productName: string; quantity: number }>;
   rates: CourierRate[];
   selectedCourierId?: string | null;
@@ -123,7 +126,7 @@ type DeliveryQuote = {
 };
 
 type QuoteSelection = {
-  businessId: string;
+  packageId: string;
   courierId: string;
   serviceCode: string;
 };
@@ -398,8 +401,9 @@ function parseDeliveryQuote(value: unknown): DeliveryQuote | null {
   const packages: DeliveryQuotePackage[] = [];
   for (const rawPackage of rawPackages) {
     if (!isRecord(rawPackage)) continue;
+    const id = getString(rawPackage.id ?? rawPackage.packageId ?? rawPackage.package_id);
     const businessId = getString(rawPackage.businessId ?? rawPackage.business_id);
-    if (!businessId) continue;
+    if (!id || !businessId) continue;
     const rawRates = Array.isArray(rawPackage.rates)
       ? rawPackage.rates
       : Array.isArray(rawPackage.availableRates)
@@ -419,9 +423,12 @@ function parseDeliveryQuote(value: unknown): DeliveryQuote | null {
     });
 
     packages.push({
-      id: getString(rawPackage.id) ?? undefined,
+      id,
       businessId,
       businessName: getString(rawPackage.businessName ?? rawPackage.business_name, "Seller")!,
+      parcelNumber: getSafeInteger(rawPackage.parcelNumber ?? rawPackage.parcel_number) ?? 1,
+      categoryId: getSafeInteger(rawPackage.categoryId ?? rawPackage.category_id) ?? 0,
+      categoryName: getString(rawPackage.categoryName ?? rawPackage.category_name),
       items,
       rates,
       selectedCourierId: getString(rawPackage.selectedCourierId ?? rawPackage.selected_courier_id),
@@ -553,11 +560,11 @@ export default function CheckoutPage() {
   const cartFingerprint = useMemo(() => createCartFingerprint(items), [items]);
 
   const selectedRates = useMemo(() => {
-    if (!quote) return [] as Array<{ businessId: string; rate: CourierRate }>;
+    if (!quote) return [] as Array<{ packageId: string; rate: CourierRate }>;
     return quote.packages.flatMap((pack) => {
-      const selectedKey = selectedRateKeys[pack.businessId];
+      const selectedKey = selectedRateKeys[pack.id];
       const rate = pack.rates.find((candidate) => rateKey(candidate) === selectedKey);
-      return rate ? [{ businessId: pack.businessId, rate }] : [];
+      return rate ? [{ packageId: pack.id, rate }] : [];
     });
   }, [quote, selectedRateKeys]);
 
@@ -725,16 +732,30 @@ export default function CheckoutPage() {
       const parsed = parseDeliveryQuote(payload);
       if (!parsed) throw new Error("Shipbubble returned an incomplete delivery quote. Please try again.");
       if (parsed.itemsSubtotal !== subtotal) throw new Error("Your cart total changed while delivery was being calculated. Refresh checkout and try again.");
-      if (parsed.packages.length !== groups.length) throw new Error("Delivery options were not returned for every seller in your cart.");
+      if (parsed.packages.length < groups.length || parsed.packages.length > items.length) {
+        throw new Error("Delivery options were not returned for every seller parcel in your cart.");
+      }
 
-      const expectedBusinessIds = new Set(groups.map((group) => group.businessId));
-      const receivedBusinessIds = new Set(parsed.packages.map((pack) => pack.businessId));
-      if (
-        parsed.packages.some((pack) => !expectedBusinessIds.has(pack.businessId)) ||
-        receivedBusinessIds.size !== parsed.packages.length ||
-        groups.some((group) => !receivedBusinessIds.has(group.businessId))
-      ) {
-        throw new Error("The delivery quote does not match every seller in your cart. Please refresh and try again.");
+      const expectedProducts = new Map(items.map((item) => [item.productId, item]));
+      const coveredQuantities = new Map<string, number>();
+      const packageIds = new Set<string>();
+      for (const pack of parsed.packages) {
+        if (!groups.some((group) => group.businessId === pack.businessId) || packageIds.has(pack.id) || pack.items.length === 0) {
+          throw new Error("The delivery quote contains an invalid or duplicate parcel. Please request rates again.");
+        }
+        packageIds.add(pack.id);
+        for (const parcelItem of pack.items) {
+          const expected = expectedProducts.get(parcelItem.productId);
+          if (!expected || expected.businessId !== pack.businessId) {
+            throw new Error("The delivery quote does not match the products in your cart. Please request rates again.");
+          }
+          const total = (coveredQuantities.get(parcelItem.productId) ?? 0) + parcelItem.quantity;
+          if (total > expected.quantity) throw new Error("A delivery parcel contains duplicate product quantities. Please request rates again.");
+          coveredQuantities.set(parcelItem.productId, total);
+        }
+      }
+      if (items.some((item) => coveredQuantities.get(item.productId) !== item.quantity)) {
+        throw new Error("The delivery quote does not cover every product quantity in your cart. Please request rates again.");
       }
       if (parsed.packages.some((pack) => pack.rates.length === 0)) {
         const noRate = parsed.packages.find((pack) => pack.rates.length === 0);
@@ -758,8 +779,8 @@ export default function CheckoutPage() {
 
   /* -------------------- Courier selection -------------------- */
 
-  function selectCourier(businessId: string, selectedKey: string) {
-    setSelectedRateKeys((current) => ({ ...current, [businessId]: selectedKey }));
+  function selectCourier(packageId: string, selectedKey: string) {
+    setSelectedRateKeys((current) => ({ ...current, [packageId]: selectedKey }));
     setConfirmedQuoteId(null);
     setSubmitError("");
   }
@@ -773,9 +794,9 @@ export default function CheckoutPage() {
     setSubmitError("");
 
     const selections: QuoteSelection[] = quote.packages.flatMap((pack) => {
-      const selectedKey = selectedRateKeys[pack.businessId];
+      const selectedKey = selectedRateKeys[pack.id];
       const rate = pack.rates.find((candidate) => rateKey(candidate) === selectedKey);
-      return rate ? [{ businessId: pack.businessId, courierId: rate.courierId, serviceCode: rate.serviceCode }] : [];
+      return rate ? [{ packageId: pack.id, courierId: rate.courierId, serviceCode: rate.serviceCode }] : [];
     });
 
     try {
@@ -793,7 +814,8 @@ export default function CheckoutPage() {
       if (!response.ok) throw new Error(parseApiError(payload, "We could not save your delivery choices."));
 
       const returnedQuote = parseDeliveryQuote(payload);
-      if (!returnedQuote || returnedQuote.id !== quote.id || returnedQuote.packages.length !== quote.packages.length) {
+      if (!returnedQuote || returnedQuote.id !== quote.id || returnedQuote.packages.length !== quote.packages.length ||
+        returnedQuote.packages.some((pack) => !quote.packages.some((original) => original.id === pack.id))) {
         throw new Error("The server could not confirm every selected delivery service. Please request rates again.");
       }
       setConfirmedQuoteId(quote.id);
@@ -1129,22 +1151,24 @@ export default function CheckoutPage() {
 
                       {quote.packages.map((pack, index) => {
                         const group = groups.find((item) => item.businessId === pack.businessId);
-                        const selectedKey = selectedRateKeys[pack.businessId] ?? "";
+                        const selectedKey = selectedRateKeys[pack.id] ?? "";
                         return (
-                          <section key={pack.businessId} className="overflow-hidden rounded-lg border border-[var(--rm-border)]">
+                          <section key={pack.id} className="overflow-hidden rounded-lg border border-[var(--rm-border)]">
                             <header className="flex items-center justify-between gap-3 border-b border-[var(--rm-border)] bg-[var(--rm-surface-muted)] px-3 py-3 sm:px-4">
                               <div className="flex min-w-0 items-center gap-2.5">
                                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-[var(--rm-coral-dark)]">
                                   <Store className="h-4 w-4" aria-hidden="true" />
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--rm-muted)]">Package {index + 1} · Seller</p>
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--rm-muted)]">Parcel {pack.parcelNumber || index + 1} · {pack.categoryName ?? "Package"}</p>
                                   <p className="truncate text-xs font-bold text-[var(--rm-ink)]">{group?.businessName ?? pack.businessName}</p>
                                 </div>
                               </div>
-                              <span className="shrink-0 text-xs text-[var(--rm-muted)]">{group?.items.reduce((sum, item) => sum + item.quantity, 0) ?? pack.items.length} item(s)</span>
+                              <span className="shrink-0 text-xs text-[var(--rm-muted)]">{pack.items.reduce((sum, item) => sum + item.quantity, 0)} item(s)</span>
                             </header>
-
+                            <div className="space-y-1 border-b border-[var(--rm-border)] px-3 py-2 sm:px-4">
+                              {pack.items.map((item) => <p key={item.productId} className="text-[11px] text-[var(--rm-muted)]">{item.productName} <span className="font-semibold">× {item.quantity}</span></p>)}
+                            </div>
                             <div className="grid gap-2 p-3 sm:grid-cols-2 sm:p-4">
                               {pack.rates.map((rate) => {
                                 const key = rateKey(rate);
@@ -1158,7 +1182,7 @@ export default function CheckoutPage() {
                                       background: selected ? "var(--rm-coral-soft)" : "#fff",
                                     }}
                                   >
-                                    <input type="radio" name={`courier-${pack.businessId}`} value={key} checked={selected} onChange={() => selectCourier(pack.businessId, key)} className="mt-1 h-4 w-4 shrink-0 accent-[var(--rm-coral)]" />
+                                    <input type="radio" name={`courier-${pack.id}`} value={key} checked={selected} onChange={() => selectCourier(pack.id, key)} className="mt-1 h-4 w-4 shrink-0 accent-[var(--rm-coral)]" />
                                     <span className="min-w-0 flex-1">
                                       <span className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="text-xs font-bold text-[var(--rm-ink)]">{rate.courierName}</span>

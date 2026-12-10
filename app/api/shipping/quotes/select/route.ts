@@ -26,7 +26,8 @@ class SelectQuoteError extends Error {
   }
 }
 
-type Selection = { businessId: string; courierId: string; serviceCode: string };
+type Selection = { packageId: string | null; businessId: string | null; courierId: string; serviceCode: string };
+type PackageItemSnapshot = { productId: string; productName: string; quantity: number };
 type NormalizedRate = {
   courierId: string;
   courierName: string;
@@ -69,6 +70,18 @@ function parseAvailableRates(value: Prisma.JsonValue): NormalizedRate[] {
   });
 }
 
+function parsePackageItems(value: Prisma.JsonValue): PackageItemSnapshot[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const productId = typeof entry.productId === "string" ? entry.productId : "";
+    const productName = typeof entry.productName === "string" ? entry.productName : "";
+    const quantity = typeof entry.quantity === "number" ? entry.quantity : NaN;
+    if (!productId || !productName || !Number.isSafeInteger(quantity) || quantity < 1) return [];
+    return [{ productId, productName, quantity }];
+  });
+}
+
 export async function POST(request: Request) {
   const access = await requireBuyer();
   if (!access.authorized) return access.response;
@@ -84,15 +97,17 @@ export async function POST(request: Request) {
 
     const selections: Selection[] = body.selections.map((raw: unknown) => {
       if (!isRecord(raw)) throw new SelectQuoteError("One of the delivery selections is invalid.");
-      const businessId = typeof raw.businessId === "string" ? raw.businessId.trim() : "";
+      const packageId = typeof raw.packageId === "string" ? raw.packageId.trim() : null;
+      const businessId = typeof raw.businessId === "string" ? raw.businessId.trim() : null;
       const courierId = typeof raw.courierId === "string" ? raw.courierId.trim() : String(raw.courierId ?? "").trim();
       const serviceCode = typeof raw.serviceCode === "string" ? raw.serviceCode.trim() : "";
-      if (!businessId || !courierId || !serviceCode) throw new SelectQuoteError("One of the courier selections is incomplete.");
-      return { businessId, courierId, serviceCode };
+      if ((!packageId && !businessId) || !courierId || !serviceCode) throw new SelectQuoteError("One of the courier selections is incomplete.");
+      return { packageId, businessId, courierId, serviceCode };
     });
 
-    if (new Set(selections.map((selection) => selection.businessId)).size !== selections.length) {
-      throw new SelectQuoteError("Duplicate seller delivery selections were submitted.");
+    const selectionKeys = selections.map((selection) => selection.packageId ?? `business:${selection.businessId}`);
+    if (new Set(selectionKeys).size !== selections.length) {
+      throw new SelectQuoteError("Duplicate delivery package selections were submitted.");
     }
 
     const selectedQuote = await prisma.$transaction(async (tx) => {
@@ -116,9 +131,13 @@ export async function POST(request: Request) {
       let deliveryFee = 0;
       const selectedPackages: Array<{
         id: string;
+        packageId: string;
         businessId: string;
         businessName: string;
-        items: [];
+        parcelNumber: number;
+        categoryId: number;
+        categoryName: string | null;
+        items: PackageItemSnapshot[];
         rates: NormalizedRate[];
         selectedCourierId: string;
         selectedServiceCode: string;
@@ -128,8 +147,15 @@ export async function POST(request: Request) {
       }> = [];
 
       for (const pack of quote.packages) {
-        const selection = selections.find((item) => item.businessId === pack.businessId);
-        if (!selection) throw new SelectQuoteError("A seller package has no selected delivery service.");
+        const matchingSelections = selections.filter((item) =>
+          item.packageId === pack.id || (!item.packageId && item.businessId === pack.businessId)
+        );
+        const selection = matchingSelections.length === 1 ? matchingSelections[0] : null;
+        const legacyBusinessSelectionIsAmbiguous = selection?.packageId === null &&
+          quote.packages.filter((candidate) => candidate.businessId === pack.businessId).length > 1;
+        if (!selection || legacyBusinessSelectionIsAmbiguous) {
+          throw new SelectQuoteError("Select one delivery service for each individual parcel.");
+        }
         if (
           pack.expiresAt <= now ||
           pack.business.status !== "ACTIVE" ||
@@ -164,9 +190,13 @@ export async function POST(request: Request) {
 
         selectedPackages.push({
           id: pack.id,
+          packageId: pack.id,
           businessId: pack.businessId,
           businessName: pack.business.name,
-          items: [],
+          parcelNumber: pack.parcelNumber,
+          categoryId: pack.categoryId,
+          categoryName: pack.categoryName,
+          items: parsePackageItems(pack.itemsSnapshot ?? []),
           rates,
           selectedCourierId: rate.courierId,
           selectedServiceCode: rate.serviceCode,

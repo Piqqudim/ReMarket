@@ -66,7 +66,7 @@ function getProviderSafeSnapshot(data: JsonRecord): Prisma.InputJsonValue {
 /**
  * POST /api/seller/orders/:sellerOrderId/shipments
  *
- * Books the selected Shipbubble courier for this seller's parcel.
+ * Books the selected Shipbubble courier for every selected parcel in this seller order.
  * A label is created only when:
  * - the authenticated seller owns this seller order and business;
  * - the parent order has a verified successful payment and paidAt;
@@ -156,7 +156,7 @@ export async function POST(_request: Request, context: RouteContext) {
       );
     }
 
-    const quotePackage = await prisma.deliveryQuotePackage.findFirst({
+    const quotePackages = await prisma.deliveryQuotePackage.findMany({
       where: {
         businessId: sellerOrder.businessId,
         sellerId: access.user.id,
@@ -167,207 +167,268 @@ export async function POST(_request: Request, context: RouteContext) {
           },
         },
       },
-      include: {
-        shipment: true,
-      },
+      include: { shipment: true },
+      orderBy: [{ parcelNumber: "asc" }, { createdAt: "asc" }],
     });
 
-    if (!quotePackage) {
+    if (quotePackages.length === 0) {
       return jsonError(
         "The selected delivery package could not be found for this seller order.",
         409,
       );
     }
 
-    if (
-      !quotePackage.selectedAt ||
-      !quotePackage.selectedCourierId ||
-      !quotePackage.selectedServiceCode ||
-      quotePackage.selectedDeliveryFee === null ||
-      !Number.isSafeInteger(quotePackage.selectedDeliveryFee) ||
-      quotePackage.selectedDeliveryFee < 0
-    ) {
-      return jsonError("The buyer's selected courier information is incomplete.", 409);
-    }
+    const bookingIssues: Array<{
+      parcelNumber: number;
+      categoryName: string | null;
+      message: string;
+      pending: boolean;
+    }> = [];
 
-    const now = new Date();
-    if (quotePackage.expiresAt <= now) {
-      return jsonError(
-        "The Shipbubble rate token has expired. This shipment needs a refreshed courier quote before booking.",
-        409,
-      );
-    }
+    for (const quotePackage of quotePackages) {
+      const parcelLabel = `Parcel ${quotePackage.parcelNumber} (${quotePackage.categoryName ?? "package"})`;
+      let shipment = quotePackage.shipment;
 
-    if (
-      sellerOrder.business.ownerId !== access.user.id ||
-      quotePackage.sellerId !== sellerOrder.sellerId
-    ) {
-      return jsonError("You are not authorised to book this seller shipment.", 403);
-    }
+      // Never reconsider expiry or create another label for a package that
+      // already has a provider order identifier.
+      if (shipment?.providerOrderId) continue;
 
-    let shipment = quotePackage.shipment;
+      // Keep uncertain outcomes in reconciliation state; other parcels can
+      // proceed without creating a duplicate label for this parcel.
+      if (shipment?.status === ShipmentStatus.BOOKING_PENDING) {
+        bookingIssues.push({
+          parcelNumber: quotePackage.parcelNumber,
+          categoryName: quotePackage.categoryName,
+          message: `${parcelLabel}: booking is pending reconciliation. Do not submit another label for this parcel.`,
+          pending: true,
+        });
+        continue;
+      }
 
-    if (shipment?.providerOrderId) {
-      return NextResponse.json(
-        {
-          message: "A Shipbubble shipment has already been booked for this parcel.",
-          shipment: {
+      if (
+        !quotePackage.selectedAt ||
+        !quotePackage.selectedCourierId ||
+        !quotePackage.selectedServiceCode ||
+        quotePackage.selectedDeliveryFee === null ||
+        !Number.isSafeInteger(quotePackage.selectedDeliveryFee) ||
+        quotePackage.selectedDeliveryFee < 0
+      ) {
+        bookingIssues.push({
+          parcelNumber: quotePackage.parcelNumber,
+          categoryName: quotePackage.categoryName,
+          message: `${parcelLabel}: the buyer's selected courier information is incomplete.`,
+          pending: false,
+        });
+        continue;
+      }
+
+      if (quotePackage.expiresAt <= new Date()) {
+        bookingIssues.push({
+          parcelNumber: quotePackage.parcelNumber,
+          categoryName: quotePackage.categoryName,
+          message: `${parcelLabel}: the Shipbubble rate token has expired. A refreshed quote is required.`,
+          pending: false,
+        });
+        continue;
+      }
+
+      if (
+        sellerOrder.business.ownerId !== access.user.id ||
+        quotePackage.sellerId !== sellerOrder.sellerId
+      ) {
+        return jsonError("You are not authorised to book this seller shipment.", 403);
+      }
+
+      if (shipment && shipment.status !== ShipmentStatus.FAILED) {
+        bookingIssues.push({
+          parcelNumber: quotePackage.parcelNumber,
+          categoryName: quotePackage.categoryName,
+          message: `${parcelLabel}: an existing shipment record cannot be booked again.`,
+          // BOOKING_PENDING is handled by the guard above; this branch is non-pending.
+          pending: false,
+        });
+        continue;
+      }
+
+      if (shipment) {
+        const reset = await prisma.shipment.updateMany({
+          where: {
             id: shipment.id,
-            providerOrderId: shipment.providerOrderId,
-            status: shipment.status,
-            courierName: shipment.courierName,
-            trackingCode: shipment.trackingCode,
-            trackingUrl: shipment.trackingUrl,
-            waybillUrl: shipment.waybillUrl,
-          },
-          alreadyBooked: true,
-        },
-        { headers: noStore },
-      );
-    }
-
-    if (shipment?.status === ShipmentStatus.BOOKING_PENDING) {
-      return jsonError(
-        "A shipment booking is already being processed or needs reconciliation. Do not submit it again; ask an administrator to check Shipbubble first.",
-        409,
-      );
-    }
-
-    if (shipment && shipment.status !== ShipmentStatus.FAILED) {
-      return jsonError(
-        "This delivery package already has a shipment record that cannot be booked again.",
-        409,
-      );
-    }
-
-    if (shipment) {
-      const reset = await prisma.shipment.updateMany({
-        where: {
-          id: shipment.id,
-          quotePackageId: quotePackage.id,
-          providerOrderId: null,
-          status: ShipmentStatus.FAILED,
-        },
-        data: {
-          status: ShipmentStatus.BOOKING_PENDING,
-          failureReason: null,
-        },
-      });
-      if (reset.count !== 1) {
-        return jsonError("Shipment booking state changed. Refresh and try again.", 409);
-      }
-      shipment = await prisma.shipment.findUnique({ where: { id: shipment.id } });
-    } else {
-      try {
-        shipment = await prisma.shipment.create({
-          data: {
-            sellerOrderId: sellerOrder.id,
             quotePackageId: quotePackage.id,
-            provider: "SHIPBUBBLE",
-            status: ShipmentStatus.BOOKING_PENDING,
-            shippingFee: quotePackage.selectedDeliveryFee,
-            currency: "NGN",
-            courierId: quotePackage.selectedCourierId,
-            courierName: quotePackage.selectedCourierName,
-            estimatedDelivery: quotePackage.selectedDeliveryEta,
-          },
-        });
-      } catch (createError) {
-        if (
-          createError instanceof Prisma.PrismaClientKnownRequestError &&
-          createError.code === "P2002"
-        ) {
-          return jsonError(
-            "Another request has already started shipment booking. Refresh the order before trying again.",
-            409,
-          );
-        }
-        throw createError;
-      }
-    }
-
-    if (!shipment) {
-      return jsonError("Unable to prepare the shipment booking record.", 500);
-    }
-
-    let providerData: JsonRecord;
-    try {
-      providerData = await createShipbubbleShipment({
-        requestToken: quotePackage.requestToken,
-        serviceCode: quotePackage.selectedServiceCode,
-        courierId: quotePackage.selectedCourierId,
-        isCashOnDelivery: false,
-      });
-    } catch (providerError) {
-      const status = providerError instanceof ShipbubbleError
-        ? providerError.status
-        : 502;
-      const message = providerError instanceof Error
-        ? providerError.message.slice(0, 500)
-        : "Shipbubble shipment booking failed.";
-
-      // Definitive 4xx rejections can be corrected and retried. A timeout or
-      // 5xx has an uncertain outcome, so keep BOOKING_PENDING to avoid a
-      // second label being purchased while the first may already exist.
-      if (status >= 400 && status < 500) {
-        await prisma.shipment.update({
-          where: { id: shipment.id },
-          data: {
+            providerOrderId: null,
             status: ShipmentStatus.FAILED,
-            failureReason: message,
+          },
+          data: {
+            status: ShipmentStatus.BOOKING_PENDING,
+            failureReason: null,
           },
         });
+        if (reset.count !== 1) {
+          bookingIssues.push({
+            parcelNumber: quotePackage.parcelNumber,
+            categoryName: quotePackage.categoryName,
+            message: `${parcelLabel}: booking state changed. Refresh the order before retrying.`,
+            pending: true,
+          });
+          continue;
+        }
+        shipment = await prisma.shipment.findUnique({ where: { id: shipment.id } });
       } else {
+        try {
+          shipment = await prisma.shipment.create({
+            data: {
+              sellerOrderId: sellerOrder.id,
+              quotePackageId: quotePackage.id,
+              provider: "SHIPBUBBLE",
+              status: ShipmentStatus.BOOKING_PENDING,
+              shippingFee: quotePackage.selectedDeliveryFee,
+              currency: "NGN",
+              courierId: quotePackage.selectedCourierId,
+              courierName: quotePackage.selectedCourierName,
+              estimatedDelivery: quotePackage.selectedDeliveryEta,
+            },
+          });
+        } catch (createError) {
+          if (
+            createError instanceof Prisma.PrismaClientKnownRequestError &&
+            createError.code === "P2002"
+          ) {
+            bookingIssues.push({
+              parcelNumber: quotePackage.parcelNumber,
+              categoryName: quotePackage.categoryName,
+              message: `${parcelLabel}: another request has already started booking this parcel. Refresh its status.`,
+              pending: true,
+            });
+            continue;
+          }
+          throw createError;
+        }
+      }
+
+      if (!shipment) {
+        bookingIssues.push({
+          parcelNumber: quotePackage.parcelNumber,
+          categoryName: quotePackage.categoryName,
+          message: `${parcelLabel}: unable to prepare the shipment booking record.`,
+          pending: true,
+        });
+        continue;
+      }
+
+      let providerData: JsonRecord;
+      try {
+        providerData = await createShipbubbleShipment({
+          requestToken: quotePackage.requestToken,
+          serviceCode: quotePackage.selectedServiceCode,
+          courierId: quotePackage.selectedCourierId,
+          isCashOnDelivery: false,
+        });
+      } catch (providerError) {
+        const status = providerError instanceof ShipbubbleError
+          ? providerError.status
+          : 502;
+        const message = providerError instanceof Error
+          ? providerError.message.slice(0, 500)
+          : "Shipbubble shipment booking failed.";
+
+        // Definitive 4xx rejections are safe to retry after correction.
+        // Network/5xx outcomes remain pending to prevent duplicate labels.
+        if (status >= 400 && status < 500) {
+          await prisma.shipment.update({
+            where: { id: shipment.id },
+            data: {
+              status: ShipmentStatus.FAILED,
+              failureReason: message,
+            },
+          });
+          bookingIssues.push({
+            parcelNumber: quotePackage.parcelNumber,
+            categoryName: quotePackage.categoryName,
+            message: `${parcelLabel}: ${message}`,
+            pending: false,
+          });
+        } else {
+          await prisma.shipment.update({
+            where: { id: shipment.id },
+            data: {
+              failureReason: `Booking outcome uncertain: ${message}`.slice(0, 500),
+            },
+          });
+          bookingIssues.push({
+            parcelNumber: quotePackage.parcelNumber,
+            categoryName: quotePackage.categoryName,
+            message: `${parcelLabel}: Shipbubble's response was inconclusive. Manual reconciliation is required to avoid a duplicate label.`,
+            pending: true,
+          });
+        }
+        continue;
+      }
+
+      const providerOrderId = stringValue(providerData.order_id, 120);
+      if (!providerOrderId) {
         await prisma.shipment.update({
           where: { id: shipment.id },
           data: {
-            failureReason: `Booking outcome uncertain: ${message}`.slice(0, 500),
+            failureReason:
+              "Shipbubble returned a response without an order_id. Booking outcome requires manual reconciliation.",
           },
         });
+        bookingIssues.push({
+          parcelNumber: quotePackage.parcelNumber,
+          categoryName: quotePackage.categoryName,
+          message: `${parcelLabel}: Shipbubble returned an incomplete booking response. Manual reconciliation is required.`,
+          pending: true,
+        });
+        continue;
       }
 
-      return jsonError(
-        status >= 400 && status < 500
-          ? message
-          : "Shipbubble's response was inconclusive. The booking has been held for reconciliation to prevent a duplicate shipping label.",
-        status >= 400 && status < 500 ? status : 502,
-      );
-    }
+      const courier = isRecord(providerData.courier) ? providerData.courier : {};
+      const trackingCode = stringValue(courier.tracking_code, 120);
+      const trackingUrl = stringValue(providerData.tracking_url, 1000);
+      const waybillUrl = stringValue(providerData.waybill_document, 1000);
+      const mappedStatus = mapShipbubbleStatus(providerData.status) ?? ShipmentStatus.PENDING;
 
-    const providerOrderId = stringValue(providerData.order_id, 120);
-    if (!providerOrderId) {
-      await prisma.shipment.update({
+      const updatedShipment = await prisma.shipment.update({
         where: { id: shipment.id },
         data: {
-          failureReason:
-            "Shipbubble returned a response without an order_id. Booking outcome requires manual reconciliation.",
+          providerOrderId,
+          status: mappedStatus,
+          courierName: stringValue(courier.name, 120) ?? quotePackage.selectedCourierName,
+          trackingCode,
+          trackingUrl,
+          waybillUrl,
+          rawResponse: getProviderSafeSnapshot(providerData),
+          failureReason: null,
+          bookedAt: new Date(),
         },
+        select: { id: true },
       });
-      return jsonError(
-        "Shipbubble returned an incomplete booking response. The shipment is held for manual reconciliation.",
-        502,
-      );
+
+      try {
+        await createNotification({
+          userId: sellerOrder.order.buyerId,
+          type: NotificationType.ORDER_STATUS_UPDATED,
+          title: "Your delivery has been booked",
+          message: `A courier has been booked for parcel ${quotePackage.parcelNumber} (${quotePackage.categoryName ?? "package"}) in seller order ${sellerOrder.sellerOrderCode}. You can view its tracking details from your order.`,
+          priority: NotificationPriority.NORMAL,
+          dedupeKey: `shipbubble-booked:${updatedShipment.id}`,
+          data: {
+            orderId: sellerOrder.order.id,
+            orderCode: sellerOrder.order.orderCode,
+            sellerOrderId: sellerOrder.id,
+            sellerOrderCode: sellerOrder.sellerOrderCode,
+            shipmentId: updatedShipment.id,
+            href: `/orders/${sellerOrder.order.id}`,
+          } as Prisma.InputJsonValue,
+        });
+      } catch (notificationError) {
+        console.error("SHIPBUBBLE_BOOKED_NOTIFICATION_ERROR:", notificationError);
+      }
     }
 
-    const courier = isRecord(providerData.courier) ? providerData.courier : {};
-    const trackingCode = stringValue(courier.tracking_code, 120);
-    const trackingUrl = stringValue(providerData.tracking_url, 1000);
-    const waybillUrl = stringValue(providerData.waybill_document, 1000);
-    const mappedStatus = mapShipbubbleStatus(providerData.status) ?? ShipmentStatus.PENDING;
-
-    const updatedShipment = await prisma.shipment.update({
-      where: { id: shipment.id },
-      data: {
-        providerOrderId,
-        status: mappedStatus,
-        courierName: stringValue(courier.name, 120) ?? quotePackage.selectedCourierName,
-        trackingCode,
-        trackingUrl,
-        waybillUrl,
-        rawResponse: getProviderSafeSnapshot(providerData),
-        failureReason: null,
-        bookedAt: new Date(),
-      },
+    const shipments = await prisma.shipment.findMany({
+      where: { sellerOrderId: sellerOrder.id },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
         providerOrderId: true,
@@ -379,36 +440,38 @@ export async function POST(_request: Request, context: RouteContext) {
         estimatedDelivery: true,
         shippingFee: true,
         currency: true,
+        failureReason: true,
+        quotePackage: {
+          select: { parcelNumber: true, categoryName: true },
+        },
       },
     });
 
-    try {
-      await createNotification({
-        userId: sellerOrder.order.buyerId,
-        type: NotificationType.ORDER_STATUS_UPDATED,
-        title: "Your delivery has been booked",
-        message: `A courier has been booked for seller order ${sellerOrder.sellerOrderCode}. You can view its tracking details from your order.`,
-        priority: NotificationPriority.NORMAL,
-        dedupeKey: `shipbubble-booked:${updatedShipment.id}`,
-        data: {
-          orderId: sellerOrder.order.id,
-          orderCode: sellerOrder.order.orderCode,
-          sellerOrderId: sellerOrder.id,
-          sellerOrderCode: sellerOrder.sellerOrderCode,
-          shipmentId: updatedShipment.id,
-          href: `/orders/${sellerOrder.order.id}`,
-        } as Prisma.InputJsonValue,
-      });
-    } catch (notificationError) {
-      console.error("SHIPBUBBLE_BOOKED_NOTIFICATION_ERROR:", notificationError);
-    }
+    const bookedCount = shipments.filter((item) => Boolean(item.providerOrderId)).length;
+    const pendingCount = shipments.filter((item) => item.status === ShipmentStatus.BOOKING_PENDING).length;
+    const failedCount = shipments.filter((item) => item.status === ShipmentStatus.FAILED).length;
+    const missingCount = Math.max(0, quotePackages.length - shipments.length);
+    const completed = bookedCount === quotePackages.length;
+    const message = completed
+      ? `Shipbubble delivery booking completed for all ${quotePackages.length} parcel(s).`
+      : `${bookedCount} of ${quotePackages.length} parcel(s) have confirmed courier bookings. ${failedCount + missingCount} need retry or correction; ${pendingCount} are pending reconciliation.`;
 
     return NextResponse.json(
       {
-        message: "Shipbubble shipment booked successfully.",
-        shipment: updatedShipment,
+        message,
+        summary: {
+          totalParcels: quotePackages.length,
+          bookedParcels: bookedCount,
+          failedParcels: failedCount,
+          pendingParcels: pendingCount,
+          missingParcels: missingCount,
+          complete: completed,
+        },
+        issues: bookingIssues,
+        shipment: shipments[0] ?? null,
+        shipments,
       },
-      { status: 201, headers: noStore },
+      { status: 200, headers: noStore },
     );
   } catch (error) {
     console.error("SELLER_SHIPMENT_BOOKING_ERROR:", error);

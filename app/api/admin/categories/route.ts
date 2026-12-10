@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { writeAdminAuditLog } from "@/lib/admin-audit";
 import { prisma } from "@/lib/prisma";
+import { isShipbubbleCategoryId } from "@/lib/shipbubble-categories";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -27,6 +28,7 @@ const categoryRelations = {
       parentId: true,
       isActive: true,
       sortOrder: true,
+      shipbubbleCategoryId: true,
     },
   },
   children: {
@@ -39,6 +41,7 @@ const categoryRelations = {
       parentId: true,
       isActive: true,
       sortOrder: true,
+      shipbubbleCategoryId: true,
     },
   },
   _count: {
@@ -69,6 +72,14 @@ function parseSortOrder(value: unknown): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 0
     ? parsed
     : null;
+}
+
+function parseShipbubbleCategoryId(value: unknown): { valid: true; value: number | null } | { valid: false } {
+  if (value === undefined || value === null || value === "") return { valid: true, value: null };
+  const parsed = typeof value === "number" ? value : Number(value);
+  return isShipbubbleCategoryId(parsed)
+    ? { valid: true, value: parsed }
+    : { valid: false };
 }
 
 function parseBoolean(value: unknown, fallback = true): boolean {
@@ -204,6 +215,7 @@ export async function POST(request: NextRequest) {
     const name = parseName(body.name);
     const iconKey = parseName(body.iconKey) || "Store";
     const sortOrder = parseSortOrder(body.sortOrder);
+    const shipbubbleCategory = parseShipbubbleCategoryId(body.shipbubbleCategoryId);
     const parent = parseParentId(body.parentId);
     const image = parseImageUrl(body.imageUrl);
 
@@ -227,6 +239,10 @@ export async function POST(request: NextRequest) {
         "Sort order must be a non-negative whole number.",
         400,
       );
+    }
+
+    if (!shipbubbleCategory.valid) {
+      return jsonError("Choose a valid Shipbubble package category.", 400);
     }
 
     if (!parent.valid) {
@@ -281,6 +297,7 @@ export async function POST(request: NextRequest) {
           parentId: parent.value,
           sortOrder,
           isActive: parseBoolean(body.isActive, true),
+          shipbubbleCategoryId: shipbubbleCategory.value,
         },
         include: categoryRelations,
       });
@@ -298,6 +315,7 @@ export async function POST(request: NextRequest) {
           parentId: category.parentId,
           sortOrder: category.sortOrder,
           isActive: category.isActive,
+          shipbubbleCategoryId: category.shipbubbleCategoryId,
         } as Prisma.InputJsonValue,
         metadata: {
           relatedBusinesses: category._count.business,

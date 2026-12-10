@@ -65,6 +65,9 @@ export async function GET(_request: Request, context: RouteContext) {
                 deliveredAt: true,
                 cancelledAt: true,
                 failureReason: true,
+                quotePackage: {
+                  select: { parcelNumber: true, categoryName: true },
+                },
                 trackingEvents: {
                   orderBy: [
                     { occurredAt: "desc" },
@@ -121,6 +124,8 @@ export async function GET(_request: Request, context: RouteContext) {
             inTransitAt: shipment.inTransitAt,
             deliveredAt: shipment.deliveredAt,
             cancelledAt: shipment.cancelledAt,
+            parcelNumber: shipment.quotePackage?.parcelNumber ?? null,
+            categoryName: shipment.quotePackage?.categoryName ?? null,
             // Do not expose internal provider failure details to buyers.
             trackingEvents: shipment.trackingEvents,
           })),

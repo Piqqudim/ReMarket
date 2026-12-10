@@ -7,6 +7,8 @@ import { requireBuyer } from "@/lib/buyer-auth";
 import { initializePaystackTransaction, PaystackError } from "@/lib/paystack";
 import { confirmPaystackPayment } from "@/lib/paystack-payment-confirmation";
 import { createDeliveryCartFingerprint } from "@/lib/delivery-quote-fingerprint";
+import { getShipbubbleDefaultCategoryId } from "@/lib/shipbubble";
+import { getMappedShipbubbleCategoryId } from "@/lib/shipbubble-categories";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -119,6 +121,14 @@ const checkoutCartInclude = {
           shippingLengthCm: true,
           shippingWidthCm: true,
           shippingHeightCm: true,
+          category: {
+            select: {
+              id: true,
+              name: true,
+              shipbubbleCategoryId: true,
+              parent: { select: { id: true, name: true, shipbubbleCategoryId: true } },
+            },
+          },
           images: {
             select: { url: true, sortOrder: true },
             orderBy: { sortOrder: "asc" as const },
@@ -315,8 +325,22 @@ function validateDeliveryDetails(
 }
 
 function createFingerprintLines(cart: CheckoutCart) {
+  let fallbackCategoryId: number | null = null;
   return cart.items.map(({ product, quantity }) => {
     const unitPrice = product.price;
+    const mappedCategoryId = getMappedShipbubbleCategoryId(product.category);
+    let shipbubbleCategoryId = mappedCategoryId;
+    if (shipbubbleCategoryId === null) {
+      try {
+        fallbackCategoryId ??= getShipbubbleDefaultCategoryId();
+        shipbubbleCategoryId = fallbackCategoryId;
+      } catch {
+        throw new CheckoutError(
+          `The shipping category for "${product.name}" is not mapped. Ask an administrator to map its ReMarket category or configure SHIPBUBBLE_DEFAULT_CATEGORY_ID.`,
+          503,
+        );
+      }
+    }
     const dimensions = [
       product.shippingWeightKg,
       product.shippingLengthCm,
@@ -345,6 +369,7 @@ function createFingerprintLines(cart: CheckoutCart) {
       lengthCm: product.shippingLengthCm as number,
       widthCm: product.shippingWidthCm as number,
       heightCm: product.shippingHeightCm as number,
+      shipbubbleCategoryId,
     };
   });
 }
@@ -582,18 +607,24 @@ async function createCheckout(
           );
         }
 
-        if (quote.packages.length !== groups.size) {
+        if (quote.packages.length < groups.size || quote.packages.length > cart.items.length) {
           throw new CheckoutError(
-            "The delivery quote does not cover every seller in your cart. Request new rates.",
+            "The delivery quote does not contain a valid parcel for every seller and product category. Request new rates.",
             409,
           );
         }
 
+        const fingerprintByProduct = new Map(
+          fingerprintLines.map((line) => [line.productId, line]),
+        );
+        const coveredQuantities = new Map<string, number>();
+        const validBusinessGroups = new Map(groups);
         let deliveryFee = 0;
-        for (const group of groups.values()) {
-          const pack = quote.packages.find((entry) => entry.businessId === group.businessId);
+
+        for (const pack of quote.packages) {
+          const group = validBusinessGroups.get(pack.businessId);
           if (
-            !pack ||
+            !group ||
             pack.sellerId !== group.sellerId ||
             !pack.selectedAt ||
             !pack.selectedCourierId ||
@@ -604,13 +635,41 @@ async function createCheckout(
             pack.expiresAt <= now
           ) {
             throw new CheckoutError(
-              "A seller delivery option is missing or has expired. Request delivery rates again.",
+              "A seller parcel delivery option is missing or has expired. Request delivery rates again.",
               409,
             );
           }
 
+          if (!Array.isArray(pack.itemsSnapshot) || pack.itemsSnapshot.length === 0) {
+            throw new CheckoutError(
+              "A delivery parcel is missing its product snapshot. Request new delivery rates.",
+              409,
+            );
+          }
+
+          for (const rawItem of pack.itemsSnapshot) {
+            if (!isRecord(rawItem) || typeof rawItem.productId !== "string" || typeof rawItem.quantity !== "number" || !Number.isSafeInteger(rawItem.quantity) || rawItem.quantity < 1) {
+              throw new CheckoutError("A delivery parcel contains an invalid product snapshot. Request new rates.", 409);
+            }
+            const expected = fingerprintByProduct.get(rawItem.productId);
+            const itemCategoryId = Number(rawItem.shipbubbleCategoryId);
+            if (
+              !expected ||
+              expected.businessId !== pack.businessId ||
+              expected.shipbubbleCategoryId !== pack.categoryId ||
+              itemCategoryId !== pack.categoryId
+            ) {
+              throw new CheckoutError("A delivery parcel no longer matches the products in your cart. Request new rates.", 409);
+            }
+            const nextQuantity = (coveredQuantities.get(rawItem.productId) ?? 0) + rawItem.quantity;
+            if (nextQuantity > expected.quantity) {
+              throw new CheckoutError("A delivery parcel contains more product units than your cart. Request new rates.", 409);
+            }
+            coveredQuantities.set(rawItem.productId, nextQuantity);
+          }
+
           const currentBusiness = await tx.business.findUnique({
-            where: { id: group.businessId },
+            where: { id: pack.businessId },
             select: { shipbubblePickupAddressCode: true, status: true, deletedAt: true },
           });
 
@@ -629,6 +688,15 @@ async function createCheckout(
           deliveryFee += pack.selectedDeliveryFee;
           if (!Number.isSafeInteger(deliveryFee) || deliveryFee > MAX_ORDER_TOTAL) {
             throw new CheckoutError("The delivery total exceeds the supported amount.", 400);
+          }
+        }
+
+        for (const [productId, expected] of fingerprintByProduct) {
+          if (coveredQuantities.get(productId) !== expected.quantity) {
+            throw new CheckoutError(
+              "The delivery quote does not cover every unit in your cart. Request delivery rates again.",
+              409,
+            );
           }
         }
 

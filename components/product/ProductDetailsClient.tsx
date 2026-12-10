@@ -12,8 +12,12 @@ import {
   MapPin,
   PackageCheck,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Star,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 
 import AddToCartButton from "@/components/cart/AddToCartButton";
@@ -178,6 +182,8 @@ export default function ProductDetailsClient({ productId }: { productId: string 
   const [retryVersion, setRetryVersion] = useState(0);
   const [related, setRelated] = useState<RelatedProduct[]>([]);
   const [selectedImage, setSelectedImage] = useState(0);
+  const [isImageViewerOpen, setIsImageViewerOpen] = useState(false);
+  const [imageZoom, setImageZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -223,6 +229,39 @@ export default function ProductDetailsClient({ productId }: { productId: string 
   }, [product]);
 
   const selected = images[selectedImage] ?? images[0];
+
+  // Keep the page in place while the image viewer is open and support keyboard controls.
+  useEffect(() => {
+    if (!isImageViewerOpen) return;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsImageViewerOpen(false);
+      } else if (event.key === "ArrowLeft" && images.length > 1) {
+        setSelectedImage((current) => (current - 1 + images.length) % images.length);
+        setImageZoom(1);
+      } else if (event.key === "ArrowRight" && images.length > 1) {
+        setSelectedImage((current) => (current + 1) % images.length);
+        setImageZoom(1);
+      } else if (event.key === "+" || event.key === "=") {
+        setImageZoom((current) => Math.min(4, current + 0.5));
+      } else if (event.key === "-") {
+        setImageZoom((current) => Math.max(1, current - 0.5));
+      } else if (event.key === "0") {
+        setImageZoom(1);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousBodyOverflow;
+    };
+  }, [isImageViewerOpen, images.length]);
+
   const discount = product?.price !== null && product?.price !== undefined && product?.originalPrice !== null && product?.originalPrice !== undefined && product.originalPrice > product.price
     ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
     : null;
@@ -278,13 +317,27 @@ export default function ProductDetailsClient({ productId }: { productId: string 
                 <div className="overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-white shadow-[var(--rm-shadow-card)] sm:rounded-3xl">
                   <div className="relative aspect-square w-full overflow-hidden bg-white">
                     {selected ? (
-                      <img
-                        src={selected.url}
-                        alt={product.name}
-                        decoding="async"
-                        fetchPriority="high"
-                        className="absolute inset-0 block h-full w-full object-cover object-center"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageZoom(1);
+                          setIsImageViewerOpen(true);
+                        }}
+                        aria-label={`Open ${product.name} image in zoom viewer`}
+                        className="absolute inset-0 z-0 block h-full w-full cursor-zoom-in border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--rm-coral)]"
+                      >
+                        <img
+                          src={selected.url}
+                          alt={product.name}
+                          decoding="async"
+                          fetchPriority="high"
+                          className="block h-full w-full object-cover object-center"
+                        />
+                        <span className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-3 py-2 text-[10px] font-semibold text-white shadow sm:bottom-4 sm:left-4 sm:text-xs">
+                          <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+                          Click to zoom
+                        </span>
+                      </button>
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]">
                         <ImageIcon className="h-12 w-12" aria-hidden="true" />
@@ -298,7 +351,7 @@ export default function ProductDetailsClient({ productId }: { productId: string 
                           type="button"
                           aria-label="Previous product image"
                           onClick={() => setSelectedImage((current) => (current - 1 + images.length) % images.length)}
-                          className="absolute left-2.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:left-4 sm:h-11 sm:w-11"
+                          className="absolute left-2.5 top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:left-4 sm:h-11 sm:w-11"
                         >
                           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
                         </button>
@@ -306,7 +359,7 @@ export default function ProductDetailsClient({ productId }: { productId: string 
                           type="button"
                           aria-label="Next product image"
                           onClick={() => setSelectedImage((current) => (current + 1) % images.length)}
-                          className="absolute right-2.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:right-4 sm:h-11 sm:w-11"
+                          className="absolute right-2.5 top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:right-4 sm:h-11 sm:w-11"
                         >
                           <ChevronRight className="h-5 w-5" aria-hidden="true" />
                         </button>
@@ -314,7 +367,7 @@ export default function ProductDetailsClient({ productId }: { productId: string 
                     )}
 
                     {images.length > 1 && (
-                      <span className="absolute bottom-3 right-3 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-semibold text-white sm:bottom-4 sm:right-4">
+                      <span className="absolute bottom-3 right-3 z-10 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-semibold text-white sm:bottom-4 sm:right-4">
                         {selectedImage + 1} / {images.length}
                       </span>
                     )}
@@ -614,6 +667,125 @@ export default function ProductDetailsClient({ productId }: { productId: string 
                   ))}
                 </div>
               </section>
+            )}
+
+            {isImageViewerOpen && selected && (
+              <div
+                className="fixed inset-0 z-[120] flex items-center justify-center bg-black/95 p-3 sm:p-6"
+                onClick={() => setIsImageViewerOpen(false)}
+              >
+                <section
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Zoomed product image: ${product.name}`}
+                  className="flex max-h-full w-full max-w-6xl flex-col gap-3"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <div className="flex min-w-0 items-center justify-between gap-3 text-white">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold sm:text-base">{product.name}</p>
+                      <p className="mt-0.5 text-[10px] text-white/65 sm:text-xs">
+                        {images.length > 1 ? `Image ${selectedImage + 1} of ${images.length} · ` : ""}
+                        Use + / − to zoom, arrow keys to change image, or Esc to close.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      autoFocus
+                      onClick={() => setIsImageViewerOpen(false)}
+                      aria-label="Close image viewer"
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div
+                    className="relative flex h-[78vh] min-h-0 w-full items-center justify-center overflow-auto overscroll-contain rounded-xl bg-black/30"
+                    onWheel={(event) => {
+                      event.preventDefault();
+                      setImageZoom((current) =>
+                        Math.max(1, Math.min(4, current + (event.deltaY < 0 ? 0.25 : -0.25))),
+                      );
+                    }}
+                  >
+                    <img
+                      src={selected.url}
+                      alt={`${product.name} enlarged`}
+                      draggable={false}
+                      decoding="async"
+                      className="block shrink-0 object-contain"
+                      style={{
+                        width: `${imageZoom * 100}%`,
+                        height: `${imageZoom * 78}vh`,
+                        maxWidth: "none",
+                        maxHeight: "none",
+                      }}
+                    />
+
+                    {images.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Previous product image"
+                          onClick={() => {
+                            setSelectedImage((current) => (current - 1 + images.length) % images.length);
+                            setImageZoom(1);
+                          }}
+                          className="absolute left-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:left-4 sm:h-12 sm:w-12"
+                        >
+                          <ChevronLeft className="h-6 w-6" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Next product image"
+                          onClick={() => {
+                            setSelectedImage((current) => (current + 1) % images.length);
+                            setImageZoom(1);
+                          }}
+                          className="absolute right-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-4 sm:h-12 sm:w-12"
+                        >
+                          <ChevronRight className="h-6 w-6" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setImageZoom((current) => Math.max(1, current - 0.5))}
+                      disabled={imageZoom <= 1}
+                      aria-label="Zoom out"
+                      className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <ZoomOut className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <span className="min-w-14 text-center text-xs font-semibold tabular-nums text-white">
+                      {Math.round(imageZoom * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setImageZoom((current) => Math.min(4, current + 0.5))}
+                      disabled={imageZoom >= 4}
+                      aria-label="Zoom in"
+                      className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <ZoomIn className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImageZoom(1)}
+                      disabled={imageZoom === 1}
+                      aria-label="Reset image zoom"
+                      className="ml-1 inline-flex h-10 items-center gap-2 rounded-full bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      Reset
+                    </button>
+                  </div>
+                </section>
+              </div>
             )}
           </>
         )}

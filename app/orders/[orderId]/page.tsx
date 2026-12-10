@@ -58,6 +58,8 @@ type ShipmentEventView = {
 
 type ShipmentView = {
   id: string;
+  parcelNumber: number | null;
+  categoryName: string | null;
   provider: string;
   providerOrderId: string | null;
   courierName: string | null;
@@ -330,6 +332,8 @@ function parseShipments(value: unknown): ShipmentView[] {
     if (typeof item.id !== "string" || typeof item.status !== "string" || shippingFee === null) return [];
     return [{
       id: item.id,
+      parcelNumber: getSafeInteger(item.parcelNumber),
+      categoryName: nullableString(item.categoryName),
       provider: typeof item.provider === "string" ? item.provider : "SHIPBUBBLE",
       providerOrderId: nullableString(item.providerOrderId),
       courierName: nullableString(item.courierName),
@@ -517,8 +521,10 @@ function ShipmentCard({ shipment }: { shipment: ShipmentView }) {
           <span className="rm-category-icon h-10 w-10 shrink-0"><Truck className="h-5 w-5" /></span>
           <div className="min-w-0">
             <h4 className="text-xs font-bold text-[var(--rm-ink)]">
-              {shipment.provider === "SHIPBUBBLE" ? "Shipbubble delivery" : `${shipment.provider} delivery`}
+              {shipment.parcelNumber ? `Parcel ${shipment.parcelNumber}` : "Delivery parcel"}
+              {shipment.categoryName ? ` · ${shipment.categoryName}` : ""}
             </h4>
+            <p className="mt-1 break-words text-[11px] text-[var(--rm-muted)]">{shipment.provider === "SHIPBUBBLE" ? "Shipbubble delivery" : `${shipment.provider} delivery`}</p>
             <p className="mt-1 break-words text-xs text-[var(--rm-muted)]">{shipment.courierName || "Courier not yet assigned"}</p>
           </div>
         </div>

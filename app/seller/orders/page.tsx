@@ -65,6 +65,9 @@ type SellerShipmentEvent = {
 
 type SellerShipment = {
   id: string;
+  providerOrderId?: string | null;
+  parcelNumber?: number | null;
+  categoryName?: string | null;
   status: string;
   courierName: string | null;
   trackingCode: string | null;
@@ -107,6 +110,7 @@ type SellerOrder = {
   deliveryNotes: string | null;
   items: SellerOrderItem[];
   itemsSubtotal: number;
+  deliveryParcelCount: number;
   shipments: SellerShipment[];
 };
 
@@ -200,6 +204,37 @@ function getErrorMessage(payload: unknown, fallback: string): string {
   return getText(payload.message) || getText(payload.error) || fallback;
 }
 
+/** Status colours for individual Shipbubble parcels. */
+function getStatusClasses(status: string): string {
+  if ([
+    "ACTIVE",
+    "ACCEPTED",
+    "PROCESSING",
+    "READY_FOR_DISPATCH",
+    "DISPATCHED",
+    "DELIVERED",
+    "COMPLETED",
+    "CONFIRMED",
+    "COURIER_ASSIGNED",
+    "AWAITING_PICKUP",
+    "PICKED_UP",
+    "IN_TRANSIT",
+    "OUT_FOR_DELIVERY",
+  ].includes(status)) {
+    return "bg-[var(--rm-green-bg)] text-[var(--rm-green)]";
+  }
+
+  if (["PENDING", "PENDING_ACCEPTANCE", "AWAITING_BUYER", "BOOKING_PENDING"].includes(status)) {
+    return "bg-[var(--rm-yellow-bg)] text-[var(--rm-yellow)]";
+  }
+
+  if (status === "APPROVED" || status === "VERIFIED") {
+    return "bg-[#E7F0FF] text-[#3566B8]";
+  }
+
+  return "bg-[var(--rm-red-bg)] text-[var(--rm-red)]";
+}
+
 function parseOrderItem(raw: unknown): SellerOrderItem | null {
   if (!isRecord(raw)) return null;
   const product = isRecord(raw.product) ? raw.product : {};
@@ -234,8 +269,12 @@ function parseOrderItem(raw: unknown): SellerOrderItem | null {
 
 function parseShipment(raw: unknown): SellerShipment | null {
   if (!isRecord(raw) || typeof raw.id !== "string" || typeof raw.status !== "string") return null;
+  const quotePackage = isRecord(raw.quotePackage) ? raw.quotePackage : {};
   return {
     id: raw.id,
+    providerOrderId: getNullableText(raw.providerOrderId),
+    parcelNumber: typeof quotePackage.parcelNumber === "number" ? quotePackage.parcelNumber : null,
+    categoryName: getNullableText(quotePackage.categoryName),
     status: raw.status,
     courierName: getNullableText(raw.courierName),
     trackingCode: getNullableText(raw.trackingCode),
@@ -264,6 +303,12 @@ function parseShipment(raw: unknown): SellerShipment | null {
         })
       : [],
   };
+}
+
+function rawOrderDeliveryPackages(raw: Record<string, unknown>): unknown[] {
+  const parentOrder = isRecord(raw.order) ? raw.order : {};
+  const quote = isRecord(parentOrder.deliveryQuote) ? parentOrder.deliveryQuote : {};
+  return Array.isArray(quote.packages) ? quote.packages : [];
 }
 
 function parseSellerOrder(raw: unknown): SellerOrder | null {
@@ -319,6 +364,7 @@ function parseSellerOrder(raw: unknown): SellerOrder | null {
     deliveryNotes: getNullableText(getFirstValue(parentOrder.deliveryNotes, raw.deliveryNotes)),
     items,
     itemsSubtotal,
+    deliveryParcelCount: getSafeNumber(raw.deliveryParcelCount, Array.isArray(rawOrderDeliveryPackages(raw)) ? rawOrderDeliveryPackages(raw).length : 0),
     shipments: Array.isArray(raw.shipments)
       ? raw.shipments.map(parseShipment).filter((shipment): shipment is SellerShipment => shipment !== null)
       : [],
@@ -436,8 +482,13 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
     { id: "cancelled", label: "Order cancelled", at: order.cancelledAt },
   ].filter((event): event is { id: string; label: string; at: string } => Boolean(event.at))
     .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
-  const canBookShipment = order.status === "READY_FOR_DISPATCH" &&
-    (latestShipment === null || latestShipment.status === "FAILED");
+  const bookedParcelCount = order.shipments.filter((shipment) => Boolean(shipment.providerOrderId)).length;
+  const expectedParcelCount = Math.max(order.deliveryParcelCount, order.shipments.length);
+  const hasFailedParcel = order.shipments.some((shipment) => shipment.status === "FAILED");
+  const hasPendingParcel = order.shipments.some((shipment) => shipment.status === "BOOKING_PENDING");
+  const allParcelsBooked = expectedParcelCount > 0 && bookedParcelCount >= expectedParcelCount;
+  const canBookShipment = order.status === "READY_FOR_DISPATCH" && !allParcelsBooked &&
+    (order.shipments.length === 0 || hasFailedParcel || order.shipments.length < expectedParcelCount);
   const isUpdating = activeOrderId === order.id;
   const anotherOrderIsUpdating = activeOrderId !== null && !isUpdating;
 
@@ -517,18 +568,25 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
         </ol>
       </section>}
 
-      {latestShipment && <section className="border-t border-[var(--rm-border)] bg-white px-4 py-4 sm:px-5" aria-label="Courier shipment">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-xs font-extrabold text-[var(--rm-ink)]">Courier shipment · {latestShipment.status.replace(/_/g, " ").toLowerCase()}</p>
-            <p className="mt-1 text-xs text-[var(--rm-muted)]">{latestShipment.courierName || "Courier details pending"}{latestShipment.trackingCode ? ` · Tracking ${latestShipment.trackingCode}` : ""}</p>
-            {latestShipment.failureReason && <p className="mt-1 text-xs text-[var(--rm-red)]">{latestShipment.failureReason}</p>}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {latestShipment.trackingUrl && <a href={latestShipment.trackingUrl} target="_blank" rel="noopener noreferrer" className={secondaryButtonClass}>Track shipment</a>}
-            {latestShipment.waybillUrl && <a href={latestShipment.waybillUrl} target="_blank" rel="noopener noreferrer" className={secondaryButtonClass}>View waybill</a>}
-          </div>
+      {order.shipments.length > 0 && <section className="border-t border-[var(--rm-border)] bg-white px-4 py-4 sm:px-5" aria-label="Courier parcels">
+        <h4 className="text-[10px] font-extrabold uppercase tracking-wide text-[var(--rm-muted)]">Shipbubble parcels · {bookedParcelCount} of {expectedParcelCount || order.shipments.length} booked</h4>
+        <div className="mt-3 grid gap-2">
+          {order.shipments.map((shipment, index) => (
+            <div key={shipment.id} className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[var(--rm-ink)]">Parcel {shipment.parcelNumber ?? index + 1}{shipment.categoryName ? ` · ${shipment.categoryName}` : ""}</p>
+                <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${getStatusClasses(shipment.status)}`}>{shipment.status.replace(/_/g, " ")}</span>
+              </div>
+              <p className="mt-1 text-xs text-[var(--rm-muted)]">{shipment.courierName || "Courier details pending"}{shipment.trackingCode ? ` · Tracking ${shipment.trackingCode}` : ""}</p>
+              {shipment.failureReason && <p className="mt-1 text-xs text-[var(--rm-red)]">{shipment.failureReason}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {shipment.trackingUrl && <a href={shipment.trackingUrl} target="_blank" rel="noopener noreferrer" className={secondaryButtonClass}>Track parcel</a>}
+                {shipment.waybillUrl && <a href={shipment.waybillUrl} target="_blank" rel="noopener noreferrer" className={secondaryButtonClass}>View waybill</a>}
+              </div>
+            </div>
+          ))}
         </div>
+        {hasPendingParcel && <p className="mt-2 text-xs leading-5 text-[var(--rm-yellow)]">At least one parcel has an uncertain booking outcome and requires reconciliation. Do not request another label for that parcel.</p>}
       </section>}
 
       {latestShipment && <section className="border-t border-[var(--rm-border)] bg-[var(--rm-surface-muted)]/40 px-4 py-4 sm:px-5" aria-label="Shipment tracking timeline">
@@ -569,7 +627,7 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
         </button>}
         {canBookShipment && <button type="button" disabled={isUpdating || anotherOrderIsUpdating || order.items.length === 0} onClick={() => onBookShipment(order)} className={`${primaryButtonClass} w-full sm:w-auto`}>
           {isUpdating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Truck className="h-4 w-4" />}
-          {isUpdating ? "Booking courier..." : latestShipment?.status === "FAILED" ? "Retry courier booking" : "Book courier"}
+          {isUpdating ? "Booking courier..." : hasFailedParcel ? "Retry failed parcels" : "Book courier parcels"}
         </button>}
       </div>
     </article>
@@ -697,8 +755,11 @@ export default function SellerOrdersPage() {
   }
 
   async function bookShipment(order: SellerOrder) {
-    const latestShipment = order.shipments[0] ?? null;
-    if (activeOrderId || order.status !== "READY_FOR_DISPATCH" || (latestShipment !== null && latestShipment.status !== "FAILED")) return;
+    const bookedCount = order.shipments.filter((shipment) => Boolean(shipment.providerOrderId)).length;
+    const expectedCount = Math.max(order.deliveryParcelCount, order.shipments.length);
+    const hasFailed = order.shipments.some((shipment) => shipment.status === "FAILED");
+    const allBooked = expectedCount > 0 && bookedCount >= expectedCount;
+    if (activeOrderId || order.status !== "READY_FOR_DISPATCH" || allBooked || !(order.shipments.length === 0 || hasFailed || order.shipments.length < expectedCount)) return;
     setActiveOrderId(order.id);
     setError("");
     setNotice("");

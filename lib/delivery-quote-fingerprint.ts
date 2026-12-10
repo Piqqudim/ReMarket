@@ -16,6 +16,7 @@ export type DeliveryFingerprintLine = {
   lengthCm: number;
   widthCm: number;
   heightCm: number;
+  shipbubbleCategoryId: number;
 };
 
 export function createDeliveryCartFingerprint(
@@ -33,6 +34,7 @@ export function createDeliveryCartFingerprint(
       lengthCm: line.lengthCm,
       widthCm: line.widthCm,
       heightCm: line.heightCm,
+      shipbubbleCategoryId: line.shipbubbleCategoryId,
     }))
     .sort((a, b) => a.productId.localeCompare(b.productId));
 

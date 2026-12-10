@@ -95,9 +95,12 @@ type SellerShipment = {
   inTransitAt?: string | null;
   deliveredAt?: string | null;
   failureReason?: string | null;
+  parcelNumber?: number | null;
+  categoryName?: string | null;
 };
 type SellerOrder = {
   id: string; sellerOrderCode: string; status: string; subtotal: number; createdAt: string;
+  deliveryParcelCount?: number;
   order: {
     id: string; orderCode: string; status: string; deliveryRecipient: string;
     deliveryPhone: string; deliveryAddress: string; deliveryArea: string;
@@ -336,38 +339,51 @@ function SellerCommerceOverview() {
         throw new Error(getResponseError(payload, "Unable to book Shipbubble delivery."));
       }
       const root = isRecord(payload) ? payload : {};
-      const rawShipment = isRecord(root.shipment) ? root.shipment : null;
-      const shipment: SellerShipment | null = rawShipment && typeof rawShipment.id === "string" && typeof rawShipment.status === "string"
-        ? {
-            id: rawShipment.id,
-            providerOrderId: typeof rawShipment.providerOrderId === "string" ? rawShipment.providerOrderId : null,
-            status: rawShipment.status,
-            courierName: typeof rawShipment.courierName === "string" ? rawShipment.courierName : null,
-            trackingCode: typeof rawShipment.trackingCode === "string" ? rawShipment.trackingCode : null,
-            trackingUrl: typeof rawShipment.trackingUrl === "string" ? rawShipment.trackingUrl : null,
-            waybillUrl: typeof rawShipment.waybillUrl === "string" ? rawShipment.waybillUrl : null,
-            estimatedDelivery: typeof rawShipment.estimatedDelivery === "string" ? rawShipment.estimatedDelivery : null,
-          }
-        : null;
+      const rawShipments = Array.isArray(root.shipments)
+        ? root.shipments
+        : isRecord(root.shipment) ? [root.shipment] : [];
+      const shipments: SellerShipment[] = rawShipments.flatMap((raw): SellerShipment[] => {
+        if (!isRecord(raw) || typeof raw.id !== "string" || typeof raw.status !== "string") return [];
+        const quotePackage = isRecord(raw.quotePackage) ? raw.quotePackage : {};
+        return [{
+          id: raw.id,
+          providerOrderId: typeof raw.providerOrderId === "string" ? raw.providerOrderId : null,
+          status: raw.status,
+          courierName: typeof raw.courierName === "string" ? raw.courierName : null,
+          trackingCode: typeof raw.trackingCode === "string" ? raw.trackingCode : null,
+          trackingUrl: typeof raw.trackingUrl === "string" ? raw.trackingUrl : null,
+          waybillUrl: typeof raw.waybillUrl === "string" ? raw.waybillUrl : null,
+          estimatedDelivery: typeof raw.estimatedDelivery === "string" ? raw.estimatedDelivery : null,
+          shippingFee: typeof raw.shippingFee === "number" ? raw.shippingFee : undefined,
+          currency: typeof raw.currency === "string" ? raw.currency : undefined,
+          failureReason: typeof raw.failureReason === "string" ? raw.failureReason : null,
+          parcelNumber: typeof quotePackage.parcelNumber === "number" ? quotePackage.parcelNumber : null,
+          categoryName: typeof quotePackage.categoryName === "string" ? quotePackage.categoryName : null,
+        }];
+      });
+      const firstShipment = shipments[0] ?? null;
       const details = [
-        shipment?.courierName,
-        shipment?.trackingCode ? `Tracking code: ${shipment.trackingCode}` : null,
+        shipments.length ? `${shipments.filter((shipment) => Boolean(shipment.providerOrderId)).length} of ${shipments.length} parcels booked` : null,
+        firstShipment?.courierName,
+        firstShipment?.trackingCode ? `Tracking code: ${firstShipment.trackingCode}` : null,
       ].filter(Boolean).join(" · ");
-      setActionMessage(`${order.sellerOrderCode}: ${typeof root.message === "string" ? root.message : "Shipbubble delivery booked successfully."}${details ? ` ${details}` : ""}`);
+      const issues = Array.isArray(root.issues)
+        ? root.issues.flatMap((issue) => isRecord(issue) && typeof issue.message === "string" ? [issue.message] : [])
+        : [];
+      setActionMessage(`${order.sellerOrderCode}: ${typeof root.message === "string" ? root.message : "Shipbubble booking processed."}${details ? ` ${details}` : ""}${issues.length ? ` ${issues.slice(0, 2).join(" ")}` : ""}`);
       await loadDashboard(false);
-      // The dashboard endpoint returns saved shipments. Merge the immediate
-      // booking response too, so the tracking details appear without waiting
-      // for another refresh or depending on response timing.
-      if (shipment) {
+      // Merge every parcel returned by the booking route so the dashboard
+      // updates immediately even if the follow-up dashboard read is delayed.
+      if (shipments.length) {
         setDashboard((current) => current ? {
           ...current,
           recentOrders: (current.recentOrders ?? []).map((item) => item.id === order.id
             ? {
                 ...item,
-                shipment,
+                shipment: shipments.find((shipment) => Boolean(shipment.providerOrderId)) ?? shipments[0],
                 shipments: [
-                  shipment,
-                  ...(item.shipments ?? []).filter((existing) => existing.id !== shipment.id),
+                  ...shipments,
+                  ...(item.shipments ?? []).filter((existing) => !shipments.some((shipment) => shipment.id === existing.id)),
                 ],
               }
             : item),
@@ -410,12 +426,13 @@ function SellerCommerceOverview() {
               const actions = paymentPending ? [] : getSellerOrderActions(order.status);
               const isUpdating = updatingOrderId === order.id;
               const isBookingShipment = bookingShipmentOrderId === order.id;
-              const shipment = order.shipment ?? order.shipments?.find((item) => Boolean(item.providerOrderId)) ?? order.shipments?.[0] ?? null;
-              const hasBookedShipment = Boolean(shipment?.providerOrderId);
-              const bookingIsPending = shipment?.status === "BOOKING_PENDING";
-              const shipmentFailed = shipment?.status === "FAILED";
-              const trackingUrl = getSafeExternalUrl(shipment?.trackingUrl);
-              const waybillUrl = getSafeExternalUrl(shipment?.waybillUrl);
+              const shipments = order.shipments ?? (order.shipment ? [order.shipment] : []);
+              const bookedParcelCount = shipments.filter((item) => Boolean(item.providerOrderId)).length;
+              const parcelCount = Math.max(order.deliveryParcelCount ?? 0, shipments.length);
+              const hasBookedShipment = parcelCount > 0 && bookedParcelCount >= parcelCount;
+              const bookingIsPending = shipments.some((item) => item.status === "BOOKING_PENDING");
+              const shipmentFailed = shipments.some((item) => item.status === "FAILED");
+              const canRetryShipment = !hasBookedShipment && (shipments.length === 0 || shipmentFailed || shipments.length < parcelCount);
               const buyerName = order.order?.buyer?.name || order.order?.deliveryRecipient || "Customer";
               const items = Array.isArray(order.items) ? order.items : [];
               return <article key={order.id} className="rounded-2xl border border-[var(--rm-border)] bg-white p-4 sm:p-5">
@@ -423,13 +440,14 @@ function SellerCommerceOverview() {
                 <div className="mt-3 grid gap-3 rounded-xl bg-[var(--rm-surface-muted)] p-3 sm:grid-cols-2"><div><p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Customer</p><p className="mt-1 text-xs font-bold text-gray-800">{buyerName}</p><p className="mt-1 break-words text-[11px] leading-5 text-gray-500">{order.order?.deliveryArea || "Delivery area not supplied"}</p></div><div><p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Delivery address</p><p className="mt-1 break-words text-[11px] leading-5 text-gray-600">{order.order?.deliveryAddress || "Address not supplied"}</p>{order.order?.deliveryPhone && <p className="mt-1 text-[11px] text-gray-500">Phone: {order.order.deliveryPhone}</p>}</div></div>
                 {items.length > 0 && <div className="mt-3"><p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Ordered products</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{items.slice(0, 4).map((item) => <div key={item.id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[var(--rm-border)] px-3 py-2.5"><div className="min-w-0"><p className="break-words text-xs font-semibold text-gray-800">{item.productName}</p><p className="mt-0.5 text-[10px] text-gray-400">Qty: {item.quantity}</p></div><p className="shrink-0 text-xs font-bold text-gray-700">{formatNaira(safeCount(item.lineTotal))}</p></div>)}</div>{items.length > 4 && <p className="mt-2 text-[10px] text-gray-400">And {items.length - 4} more product line(s).</p>}</div>}
                 {order.order?.deliveryNotes && <p className="mt-3 rounded-xl border border-[var(--rm-border)] px-3 py-2 text-[11px] leading-5 text-gray-500">Delivery note: {order.order.deliveryNotes}</p>}
-                {shipment && <div className="mt-3 rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Shipbubble delivery</p><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${getStatusClasses(shipment.status)}`}>{shipment.status.replace(/_/g, " ")}</span></div>{shipment.courierName && <p className="mt-2 text-xs font-semibold text-gray-800">{shipment.courierName}</p>}{shipment.trackingCode && <p className="mt-1 text-[11px] text-gray-500">Tracking code: <span className="font-semibold text-gray-700">{shipment.trackingCode}</span></p>}<div className="mt-2 flex flex-wrap gap-3">{trackingUrl && <a href={trackingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rm-coral-dark)] underline">Track parcel <ExternalLink className="h-3 w-3" /></a>}{waybillUrl && <a href={waybillUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rm-coral-dark)] underline">Waybill <ExternalLink className="h-3 w-3" /></a>}</div></div>}
+                {shipments.length > 0 && <div className="mt-3 grid gap-2">{shipments.map((parcel, index) => <div key={parcel.id} className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Parcel {parcel.parcelNumber ?? index + 1}{parcel.categoryName ? ` · ${parcel.categoryName}` : " · Shipbubble delivery"}</p><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${getStatusClasses(parcel.status)}`}>{parcel.status.replace(/_/g, " ")}</span></div>{parcel.courierName && <p className="mt-2 text-xs font-semibold text-gray-800">{parcel.courierName}</p>}{parcel.trackingCode && <p className="mt-1 text-[11px] text-gray-500">Tracking code: <span className="font-semibold text-gray-700">{parcel.trackingCode}</span></p>}{parcel.failureReason && <p className="mt-1 text-[11px] text-[var(--rm-red)]">{parcel.failureReason}</p>}<div className="mt-2 flex flex-wrap gap-3">{getSafeExternalUrl(parcel.trackingUrl) && <a href={getSafeExternalUrl(parcel.trackingUrl)!} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rm-coral-dark)] underline">Track parcel <ExternalLink className="h-3 w-3" /></a>}{getSafeExternalUrl(parcel.waybillUrl) && <a href={getSafeExternalUrl(parcel.waybillUrl)!} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rm-coral-dark)] underline">Waybill <ExternalLink className="h-3 w-3" /></a>}</div></div>)}</div>}
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--rm-border)] pt-3">
                   {actions.map((action) => <button key={action.status} type="button" disabled={Boolean(updatingOrderId || bookingShipmentOrderId)} onClick={() => void updateSellerOrder(order, action.status)} className={primaryButtonClass}>{isUpdating && <LoaderCircle className="h-4 w-4 animate-spin" />}{action.label}</button>)}
                   {paymentPending && <span className="text-[11px] leading-5 text-[var(--rm-yellow)]">Waiting for verified Paystack payment. Seller fulfilment is not available yet.</span>}
-                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && !hasBookedShipment && !bookingIsPending && <button type="button" disabled={Boolean(updatingOrderId || bookingShipmentOrderId)} onClick={() => void bookSellerShipment(order)} className={primaryButtonClass}>{isBookingShipment ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4" />}{isBookingShipment ? "Booking delivery..." : shipmentFailed ? "Retry delivery booking" : "Book Shipbubble delivery"}</button>}
-                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && hasBookedShipment && <span className="text-[11px] font-semibold text-[var(--rm-green)]">Courier booked. Dispatch and delivery status will update from Shipbubble.</span>}
-                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && bookingIsPending && <span className="text-[11px] leading-5 text-[var(--rm-yellow)]">Shipment booking is being reconciled. Do not submit another booking; contact an administrator if this remains unresolved.</span>}
+                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && canRetryShipment && <button type="button" disabled={Boolean(updatingOrderId || bookingShipmentOrderId)} onClick={() => void bookSellerShipment(order)} className={primaryButtonClass}>{isBookingShipment ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4" />}{isBookingShipment ? "Booking delivery..." : shipmentFailed ? "Retry failed parcels" : "Book Shipbubble delivery"}</button>}
+                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && hasBookedShipment && <span className="text-[11px] font-semibold text-[var(--rm-green)]">All {parcelCount} courier parcel(s) booked. Tracking updates will appear from Shipbubble.</span>}
+                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && shipments.length > 0 && !hasBookedShipment && <span className="text-[11px] leading-5 text-[var(--rm-muted)]">{bookedParcelCount} of {parcelCount || shipments.length} parcels booked.</span>}
+                  {!paymentPending && order.status === "READY_FOR_DISPATCH" && bookingIsPending && <span className="text-[11px] leading-5 text-[var(--rm-yellow)]">At least one parcel has an uncertain booking outcome. That parcel must be reconciled before it can be retried.</span>}
                   {!paymentPending && order.status === "PENDING_ACCEPTANCE" && <span className="text-[11px] leading-5 text-gray-500">Need to decline this paid order? Contact ReMarket support; seller rejection is disabled until refunds are handled safely.</span>}
                   {!paymentPending && order.status === "DISPATCHED" && <span className="text-[11px] text-gray-500">Courier has collected the parcel. Delivery confirmation will come from Shipbubble.</span>}
                   {!paymentPending && order.status === "DELIVERED" && <span className="text-[11px] font-semibold text-[var(--rm-green)]">Delivery confirmed by Shipbubble.</span>}

@@ -718,6 +718,10 @@ model Category {
 
   isActive Boolean @default(true)
 
+  // Shipbubble package category mapping used for delivery quotes.
+  // A subcategory can inherit its parent's mapping when this is null.
+  shipbubbleCategoryId Int?
+
   sortOrder Int @default(0)
 
   business BusinessCategory[]
@@ -1920,8 +1924,9 @@ model Payment {
  * ============================================================
  * DELIVERY QUOTES
  * ============================================================
- * A quote belongs to one buyer checkout and contains one package
- * per seller. Shipbubble rate tokens are short-lived and must be
+ * A quote belongs to one buyer checkout and can contain
+ * multiple packages per seller, grouped by Shipbubble package
+ * category. Shipbubble rate tokens are short-lived and must be
  * checked before checkout consumes the quote.
  */
 
@@ -1974,6 +1979,17 @@ model DeliveryQuote {
  * One package and one set of Shipbubble rates for each seller
  * represented in a buyer's multi-seller checkout.
  */
+/**
+ * One package and one set of Shipbubble rates for each seller
+ * and Shipbubble package category represented in a buyer's
+ * checkout.
+ *
+ * parcelNumber distinguishes multiple parcels belonging to
+ * the same seller and category.
+ *
+ * itemsSnapshot preserves the products and measurements used
+ * when the delivery quote was generated.
+ */
 model DeliveryQuotePackage {
   id String @id @default(cuid())
 
@@ -1989,15 +2005,24 @@ model DeliveryQuotePackage {
   senderAddressCode Int
   requestToken      String
   categoryId        Int
+  categoryName      String?
+  parcelNumber      Int      @default(1)
 
+  // Snapshot of products assigned to this parcel.
+  itemsSnapshot Json?
+
+  // Package measurements.
+  // Weight is in kilograms; dimensions are in centimetres.
   packageWeightKg Float
   packageLengthCm Float
   packageWidthCm  Float
   packageHeightCm Float
   packageAmount   Int
 
+  // Courier rates returned by Shipbubble.
   availableRates Json
 
+  // Buyer's selected courier.
   selectedCourierId   String?
   selectedCourierName String?
   selectedServiceCode String?
@@ -2009,13 +2034,16 @@ model DeliveryQuotePackage {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Each quote package can have one physical shipment.
   shipment Shipment?
 
-  @@unique([quoteId, businessId])
+  // Supports multiple parcels for one seller within one quote.
+  @@unique([quoteId, businessId, parcelNumber])
+
+  @@index([quoteId, businessId])
   @@index([businessId, expiresAt])
   @@index([sellerId, createdAt])
 }
-
 /**
  * A shipment is a physical parcel, not an order/payment record.
  * A single parent order can therefore have several shipments.
