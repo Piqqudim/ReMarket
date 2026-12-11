@@ -10,6 +10,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { validateProductPricing } from "@/lib/product-pricing";
 import { prisma } from "@/lib/prisma";
 import { getGrantedProductSlotBonus } from "@/lib/referrals";
+import { getPurchasedProductSlotCount } from "@/lib/product-slots";
 
 type RouteContext = {
   params: Promise<{
@@ -441,9 +442,12 @@ async function updateProductWithCapacityRetry(input: {
                 )
               : 0;
 
+            const purchasedSlots = current.business.ownerId
+              ? await getPurchasedProductSlotCount(current.business.ownerId, tx)
+              : 0;
             const maximum =
               BASE_MAX_ACTIVE_PRODUCTS +
-              Math.max(0, Number(referralBonusSlots) || 0);
+              Math.max(0, Number(referralBonusSlots) || 0) + purchasedSlots;
 
             if (activeCount >= maximum) {
               throw new ProductCapacityError(activeCount, maximum);

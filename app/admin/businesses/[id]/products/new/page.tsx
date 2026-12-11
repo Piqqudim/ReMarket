@@ -217,7 +217,7 @@ export default function NewProductPage() {
             cache: "no-store",
             signal: controller.signal,
           }),
-          fetch("/api/categories", {
+          fetch("/api/categories?type=product&includeEmpty=true", {
             cache: "no-store",
             signal: controller.signal,
           }),

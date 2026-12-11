@@ -17,6 +17,7 @@ import {
   getGrantedProductSlotBonus,
   qualifyReferralForUser,
 } from "@/lib/referrals";
+import { getPurchasedProductSlotCount } from "@/lib/product-slots";
 
 const BASE_MAX_ACTIVE_PRODUCTS = 100;
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -596,7 +597,10 @@ async function createProductWithCapacityRetry(input: {
             const referralBonusSlots = business.ownerId
               ? await getGrantedProductSlotBonus(business.ownerId, tx)
               : 0;
-            const maximum = BASE_MAX_ACTIVE_PRODUCTS + Math.max(0, Number(referralBonusSlots) || 0);
+            const purchasedSlots = business.ownerId
+              ? await getPurchasedProductSlotCount(business.ownerId, tx)
+              : 0;
+            const maximum = BASE_MAX_ACTIVE_PRODUCTS + Math.max(0, Number(referralBonusSlots) || 0) + purchasedSlots;
 
             if (activeCount >= maximum) {
               throw new ProductCapacityError(activeCount, maximum);

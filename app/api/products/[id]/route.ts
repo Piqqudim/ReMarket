@@ -351,53 +351,49 @@ export async function GET(
       ? product.category.id
       : null;
 
-    const preferredRelatedProducts = await prisma.product.findMany({
-      where: buildRelatedProductWhere(
-        product.id,
-        [],
-        seller.id,
-        activeCategoryId,
-        seller.location?.area,
-      ),
-      select: relatedProductSelect,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: RELATED_PRODUCT_LIMIT,
-    });
+    const recommendationAvailabilityWhere: Prisma.ProductWhereInput = {
+      status: "ACTIVE",
+      deletedAt: null,
+      availability: { not: "UNAVAILABLE" },
+      OR: [
+        { stockQuantity: null },
+        { stockQuantity: { gt: 0 } },
+      ],
+      business: { is: { status: "ACTIVE", deletedAt: null } },
+    };
 
-    let relatedRows: RelatedProductRow[] = [...preferredRelatedProducts];
-
-    if (relatedRows.length < RELATED_PRODUCT_LIMIT) {
-      const existingIds = relatedRows.map((item) => item.id);
-      const broaderRelatedProducts = await prisma.product.findMany({
-        where: buildRelatedProductWhere(
-          product.id,
-          existingIds,
-          seller.id,
-          activeCategoryId,
-        ),
-        select: relatedProductSelect,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: RELATED_PRODUCT_LIMIT - relatedRows.length,
-      });
-      relatedRows = [...relatedRows, ...broaderRelatedProducts];
-    }
-
-    if (relatedRows.length < RELATED_PRODUCT_LIMIT) {
-      const existingIds = relatedRows.map((item) => item.id);
-      const sameSellerProducts = await prisma.product.findMany({
+    // Keep same-seller discovery separate from cross-seller recommendations.
+    // Products with no tracked stock (0) or explicitly unavailable products
+    // are excluded so they are never presented as purchasable suggestions.
+    const [sameSellerProducts, similarProducts] = await Promise.all([
+      prisma.product.findMany({
         where: {
-          id: { notIn: [product.id, ...existingIds] },
+          ...recommendationAvailabilityWhere,
+          id: { not: product.id },
           businessId: seller.id,
-          status: "ACTIVE",
-          deletedAt: null,
-          business: { is: { status: "ACTIVE", deletedAt: null } },
         },
         select: relatedProductSelect,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: RELATED_PRODUCT_LIMIT - relatedRows.length,
-      });
-      relatedRows = [...relatedRows, ...sameSellerProducts];
-    }
+        take: RELATED_PRODUCT_LIMIT,
+      }),
+      prisma.product.findMany({
+        where: {
+          AND: [
+            buildRelatedProductWhere(
+              product.id,
+              [],
+              seller.id,
+              activeCategoryId,
+              seller.location?.area,
+            ),
+            recommendationAvailabilityWhere,
+          ],
+        },
+        select: relatedProductSelect,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: RELATED_PRODUCT_LIMIT,
+      }),
+    ]);
 
     const formattedProduct = {
       id: product.id,
@@ -463,7 +459,10 @@ export async function GET(
     return NextResponse.json(
       {
         product: formattedProduct,
-        relatedProducts: relatedRows.map(formatRelatedProduct),
+        sameSellerProducts: sameSellerProducts.map(formatRelatedProduct),
+        similarProducts: similarProducts.map(formatRelatedProduct),
+        // Backwards-compatible field for any older client that still reads it.
+        relatedProducts: [...similarProducts, ...sameSellerProducts].map(formatRelatedProduct),
       },
       { headers: responseHeaders(rateLimit.headers) },
     );

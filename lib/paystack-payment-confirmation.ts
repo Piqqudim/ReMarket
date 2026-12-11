@@ -7,6 +7,7 @@ import {
 import { createNotification } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 import { verifyPaystackTransaction } from "@/lib/paystack";
+import { ensureInvoiceForPaidOrder } from "@/lib/invoices";
 
 export type PaystackConfirmationResult = {
   paymentStatus: "SUCCESS" | "FAILED" | "CANCELLED" | "PENDING";
@@ -189,6 +190,9 @@ export async function confirmPaystackPayment(
           sellerOrderCode: sellerOrder.sellerOrderCode,
           sellerId: sellerOrder.sellerId,
         })),
+      });
+      await ensureInvoiceForPaidOrder(existingPayment.order.id).catch((invoiceError) => {
+        console.error("REMARKET_INVOICE_GENERATION_ERROR:", invoiceError);
       });
     }
     return {
@@ -541,6 +545,11 @@ export async function confirmPaystackPayment(
           include: { order: { select: { id: true, orderCode: true, status: true } } },
         });
         if (latest?.status === "SUCCESS") {
+          if (latest.order.status !== "PENDING_PAYMENT") {
+            await ensureInvoiceForPaidOrder(latest.order.id).catch((invoiceError) => {
+              console.error("REMARKET_INVOICE_GENERATION_ERROR:", invoiceError);
+            });
+          }
           return {
             paymentStatus: "SUCCESS",
             orderStatus: latest.order.status,
@@ -567,6 +576,10 @@ export async function confirmPaystackPayment(
       orderId: outcome.orderId,
       orderCode: outcome.orderCode,
       sellerOrders: outcome.sellerOrders,
+    });
+    await ensureInvoiceForPaidOrder(outcome.orderId).catch((invoiceError) => {
+      // Invoice email/storage failures must never roll back an already verified payment.
+      console.error("REMARKET_INVOICE_GENERATION_ERROR:", invoiceError);
     });
   }
 

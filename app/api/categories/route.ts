@@ -11,11 +11,12 @@ import {
 import { prisma } from "@/lib/prisma";
 import { checkPublicRateLimit } from "@/lib/rate-limit";
 
-type ListingType = "all" | "product" | "service";
+type ListingType = "all" | "product" | "service" | "business";
 
 type CategoryCount = {
   products: number;
   services: number;
+  businesses: number;
   totalListings: number;
 };
 
@@ -83,7 +84,7 @@ function parseListingType(value: string): ListingType | null {
     return "all";
   }
 
-  if (value === "product" || value === "service") {
+  if (value === "product" || value === "service" || value === "business") {
     return value;
   }
 
@@ -100,6 +101,10 @@ function hasListingsForType(
 
   if (listingType === "service") {
     return category._count.services > 0;
+  }
+
+  if (listingType === "business") {
+    return category._count.businesses > 0;
   }
 
   return category._count.totalListings > 0;
@@ -213,6 +218,7 @@ function aggregateDescendantCounts(
       return {
         products: 0,
         services: 0,
+        businesses: 0,
         totalListings: 0,
       };
     }
@@ -220,6 +226,7 @@ function aggregateDescendantCounts(
     const counts: CategoryCount = {
       products: category._count.products,
       services: category._count.services,
+      businesses: category._count.businesses,
       totalListings: category._count.totalListings,
     };
 
@@ -242,6 +249,7 @@ function aggregateDescendantCounts(
 
       counts.products += childCounts.products;
       counts.services += childCounts.services;
+      counts.businesses += childCounts.businesses;
     }
 
     counts.totalListings = counts.products + counts.services;
@@ -378,7 +386,7 @@ export async function GET(request: NextRequest) {
 
     if (!listingType) {
       return jsonError(
-        "Category type must be all, product or service.",
+        "Category type must be all, product, service or business.",
         400,
         rateLimit.headers,
       );
@@ -459,10 +467,23 @@ export async function GET(request: NextRequest) {
             : Promise.resolve(0),
         ]);
 
+        const businesses = await prisma.businessCategory.count({
+          where: {
+            categoryId: category.id,
+            business: {
+              is: {
+                status: BusinessStatus.ACTIVE,
+                deletedAt: null,
+              },
+            },
+          },
+        });
+
         return {
           id: category.id,
           products,
           services,
+          businesses,
         };
       }),
     );
@@ -490,6 +511,7 @@ export async function GET(request: NextRequest) {
           _count: {
             products: productCount,
             services: serviceCount,
+            businesses: inherited?.businesses ?? 0,
             totalListings: productCount + serviceCount,
           },
         };

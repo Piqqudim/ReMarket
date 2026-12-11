@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSellerAccount } from "@/lib/seller-auth";
 import { createNotification } from "@/lib/notifications";
+import { getPurchasedProductSlotCount } from "@/lib/product-slots";
 import {
   getGrantedProductSlotBonus,
   qualifyReferralForUser,
@@ -233,14 +234,15 @@ function getCompatibilityImageUrl(images: ParsedProductImage[]): string | null {
   return images[0]?.url ?? null;
 }
 
-function calculateMaxActiveProducts(referralBonusSlots: number): number {
-  return MAX_ACTIVE_PRODUCTS + Math.max(0, referralBonusSlots);
+function calculateMaxActiveProducts(referralBonusSlots: number, purchasedSlots: number): number {
+  return MAX_ACTIVE_PRODUCTS + Math.max(0, referralBonusSlots) + Math.max(0, purchasedSlots);
 }
 
 class ActiveProductLimitError extends Error {
   constructor(
     public readonly maxActiveProducts: number,
     public readonly referralBonusSlots: number,
+    public readonly purchasedSlots: number,
   ) {
     super(`You have reached the maximum of ${maxActiveProducts} active products.`);
     this.name = "ActiveProductLimitError";
@@ -261,11 +263,14 @@ async function createProductWithLimit(
           const activeCount = await tx.product.count({
             where: { businessId, status: "ACTIVE", deletedAt: null },
           });
-          const referralBonusSlots = await getGrantedProductSlotBonus(sellerUserId, tx);
-          const maxActiveProducts = calculateMaxActiveProducts(referralBonusSlots);
+          const [referralBonusSlots, purchasedSlots] = await Promise.all([
+            getGrantedProductSlotBonus(sellerUserId, tx),
+            getPurchasedProductSlotCount(sellerUserId, tx),
+          ]);
+          const maxActiveProducts = calculateMaxActiveProducts(referralBonusSlots, purchasedSlots);
 
           if (activeCount >= maxActiveProducts) {
-            throw new ActiveProductLimitError(maxActiveProducts, referralBonusSlots);
+            throw new ActiveProductLimitError(maxActiveProducts, referralBonusSlots, purchasedSlots);
           }
 
           const product = await tx.product.create({
@@ -286,6 +291,7 @@ async function createProductWithLimit(
             product,
             maxActiveProducts,
             referralBonusSlots,
+            purchasedSlots,
             activeCount: activeCount + 1,
           };
         },
@@ -348,7 +354,7 @@ export async function GET() {
       );
     }
 
-    const [products, activeCount, referralBonusSlots] = await Promise.all([
+    const [products, activeCount, referralBonusSlots, purchasedSlots] = await Promise.all([
       prisma.product.findMany({
         where: { businessId: business.id, deletedAt: null },
         orderBy: { updatedAt: "desc" },
@@ -367,9 +373,10 @@ export async function GET() {
         where: { businessId: business.id, status: "ACTIVE", deletedAt: null },
       }),
       getGrantedProductSlotBonus(auth.user.id),
+      getPurchasedProductSlotCount(auth.user.id),
     ]);
 
-    const maxActiveProducts = calculateMaxActiveProducts(referralBonusSlots);
+    const maxActiveProducts = calculateMaxActiveProducts(referralBonusSlots, purchasedSlots);
     return NextResponse.json(
       {
         business: { id: business.id, name: business.name },
@@ -379,6 +386,7 @@ export async function GET() {
         maxActiveProducts,
         baseMaxActiveProducts: MAX_ACTIVE_PRODUCTS,
         referralBonusSlots,
+        purchasedSlots,
         remainingSlots: Math.max(0, maxActiveProducts - activeCount),
       },
       { headers: jsonHeaders() },
@@ -697,6 +705,7 @@ export async function POST(request: Request) {
       product,
       maxActiveProducts: enforcedMaxActiveProducts,
       referralBonusSlots: enforcedReferralBonusSlots,
+      purchasedSlots: enforcedPurchasedSlots,
       activeCount,
     } = await createProductWithLimit(business.id, auth.user.id, {
       business: { connect: { id: business.id } },
@@ -770,6 +779,7 @@ export async function POST(request: Request) {
         maxActiveProducts: enforcedMaxActiveProducts,
         baseMaxActiveProducts: MAX_ACTIVE_PRODUCTS,
         referralBonusSlots: enforcedReferralBonusSlots,
+        purchasedSlots: enforcedPurchasedSlots,
         remainingSlots: Math.max(0, enforcedMaxActiveProducts - activeCount),
       },
       { status: 201, headers: jsonHeaders() },
@@ -783,6 +793,7 @@ export async function POST(request: Request) {
           maxActiveProducts: error.maxActiveProducts,
           baseMaxActiveProducts: MAX_ACTIVE_PRODUCTS,
           referralBonusSlots: error.referralBonusSlots,
+          purchasedSlots: error.purchasedSlots,
         },
         { status: 409, headers: jsonHeaders() },
       );

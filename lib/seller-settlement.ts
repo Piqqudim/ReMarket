@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
+  NotificationPriority,
+  NotificationType,
   Prisma,
   SellerPayoutStatus,
   SellerSettlementStatus,
 } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { createNotification } from "@/lib/notifications";
 import {
   initiatePaystackTransfer,
   verifyPaystackTransfer,
@@ -54,6 +57,80 @@ function retryAt(attemptCount: number): Date | null {
 
 function isKnownRequestError(error: unknown, code: string): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
+}
+
+/** Best-effort seller notification after a payout state is committed. */
+async function notifySellerPayoutStatus(input: {
+  payoutId: string;
+  attemptNumber: number;
+  status: SellerPayoutStatus;
+}) {
+  try {
+    let type: NotificationType | null = null;
+    let title = "";
+    let message = "";
+
+    const payout = await prisma.sellerPayout.findUnique({
+      where: { id: input.payoutId },
+      select: {
+        sellerId: true,
+        amount: true,
+        currency: true,
+        settlement: {
+          select: {
+            sellerOrder: { select: { sellerOrderCode: true } },
+          },
+        },
+      },
+    });
+    if (!payout) return;
+
+    const amount = new Intl.NumberFormat("en-NG", {
+      style: "currency",
+      currency: payout.currency,
+      maximumFractionDigits: 0,
+    }).format(payout.amount);
+    const orderCode = payout.settlement.sellerOrder.sellerOrderCode;
+
+    if (input.status === SellerPayoutStatus.PENDING) {
+      type = NotificationType.SYSTEM_ANNOUNCEMENT;
+      title = "Seller settlement initiated";
+      message = `Your settlement of ${amount} for order ${orderCode} has been initiated and is being processed.`;
+    } else if (input.status === SellerPayoutStatus.SUCCESS) {
+      type = NotificationType.PAYMENT_SUCCESS;
+      title = "Seller settlement successful";
+      message = `Your settlement of ${amount} for order ${orderCode} has been paid successfully.`;
+    } else if (input.status === SellerPayoutStatus.FAILED) {
+      type = NotificationType.PAYMENT_FAILED;
+      title = "Seller settlement failed";
+      message = `Your settlement of ${amount} for order ${orderCode} could not be completed. ReMarket will retry automatically where eligible. You can review your payout settings for account issues.`;
+    } else if (input.status === SellerPayoutStatus.REVERSED) {
+      type = NotificationType.PAYMENT_FAILED;
+      title = "Seller settlement reversed";
+      message = `The settlement of ${amount} for order ${orderCode} was reversed by the payment provider and requires review. Please contact ReMarket support.`;
+    }
+
+    if (!type) return;
+
+    await createNotification({
+      userId: payout.sellerId,
+      type,
+      title,
+      message,
+      priority: input.status === SellerPayoutStatus.SUCCESS
+        ? NotificationPriority.HIGH
+        : NotificationPriority.NORMAL,
+      dedupeKey: `seller-settlement:${input.payoutId}:${input.attemptNumber}:${input.status}`,
+      data: { href: "/seller/payout-settings", payoutId: input.payoutId, orderCode },
+    });
+  } catch (error) {
+    // A notification must never make a committed payout/webhook look unsuccessful.
+    console.error("SELLER_SETTLEMENT_NOTIFICATION_ERROR:", {
+      payoutId: input.payoutId,
+      status: input.status,
+      error,
+    });
+  }
 }
 
 /**
@@ -191,6 +268,35 @@ export async function createSettlementAfterBuyerConfirmation(
       deliveryConfirmedAt: sellerOrder.completedAt,
     },
   });
+
+  // If a seller sales document was generated at payment time, attach the
+  // later-confirmed commission and payout values without touching the buyer invoice.
+  const existingSalesDocument = await tx.sellerSalesDocument.findUnique({
+    where: { sellerOrderId: sellerOrder.id },
+    select: { id: true, snapshot: true },
+  });
+  if (existingSalesDocument) {
+    const previousSnapshot = typeof existingSalesDocument.snapshot === "object" &&
+      existingSalesDocument.snapshot !== null && !Array.isArray(existingSalesDocument.snapshot)
+      ? existingSalesDocument.snapshot as Prisma.JsonObject
+      : {};
+    const settlementSnapshot: Prisma.InputJsonValue = {
+      ...previousSnapshot,
+      settlement: {
+        grossSalesAmount,
+        commissionRateBps: COMMISSION_RATE_BPS,
+        commissionAmount,
+        adjustmentAmount: 0,
+        netPayoutAmount,
+        status: settlementStatus,
+        deliveryConfirmedAt: sellerOrder.completedAt.toISOString(),
+      },
+    };
+    await tx.sellerSalesDocument.update({
+      where: { id: existingSalesDocument.id },
+      data: { commissionAmount, netPayoutAmount, snapshot: settlementSnapshot },
+    });
+  }
 
   let payoutId: string | null = null;
   let finalStatus: SellerSettlementStatus = settlementStatus;
@@ -579,6 +685,17 @@ export async function initiateQueuedSellerPayout(payoutId: string) {
       return { changed: true, status: nextStatus };
     });
 
+    if (updateResult.changed && (
+      updateResult.status === SellerPayoutStatus.PENDING ||
+      updateResult.status === SellerPayoutStatus.FAILED
+    )) {
+      await notifySellerPayoutStatus({
+        payoutId: payout.id,
+        attemptNumber: payout.attemptNumber,
+        status: updateResult.status,
+      });
+    }
+
     return {
       initiated: true,
       status: String(updateResult.status),
@@ -644,7 +761,7 @@ export async function applyPaystackTransferWebhook(input: {
   };
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const receipt = await tx.webhookReceipt.create({
         data: { provider: "PAYSTACK", eventKey, payload: safePayload },
         select: { id: true },
@@ -704,7 +821,13 @@ export async function applyPaystackTransferWebhook(input: {
           where: { id: receipt.id },
           data: { processedAt: new Date(), processingError: reason },
         });
-        return { matched: true, duplicate: false, status: "REQUIRES_REVIEW" };
+        return {
+          matched: true,
+          duplicate: false,
+          status: "REQUIRES_REVIEW" as const,
+          payoutId: payout.id,
+          attemptNumber: attempt.attemptNumber,
+        };
       }
 
       const isCurrentAttempt = payout.reference === reference;
@@ -830,8 +953,35 @@ export async function applyPaystackTransferWebhook(input: {
       }
 
       await tx.webhookReceipt.update({ where: { id: receipt.id }, data: { processedAt: now, processingError: null } });
-      return { matched: true, duplicate: false, status: payoutStatus };
+      return {
+        matched: true,
+        duplicate: false,
+        status: payoutStatus,
+        payoutId: payout.id,
+        attemptNumber: attempt.attemptNumber,
+      };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    if (
+      result.matched &&
+      !result.duplicate &&
+      "payoutId" in result &&
+      typeof result.payoutId === "string" &&
+      "attemptNumber" in result &&
+      typeof result.attemptNumber === "number" &&
+      (result.status === SellerPayoutStatus.SUCCESS ||
+        result.status === SellerPayoutStatus.FAILED ||
+        result.status === SellerPayoutStatus.REVERSED ||
+        result.status === SellerPayoutStatus.PENDING)
+    ) {
+      await notifySellerPayoutStatus({
+        payoutId: result.payoutId,
+        attemptNumber: result.attemptNumber,
+        status: result.status,
+      });
+    }
+
+    return result;
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       const existingReceipt = await prisma.webhookReceipt.findUnique({
@@ -1007,6 +1157,19 @@ export async function reconcileSellerPayout(payoutId: string) {
     });
     return { changed: true, status };
   });
+
+  if (update.changed && (
+    update.status === SellerPayoutStatus.PENDING ||
+    update.status === SellerPayoutStatus.SUCCESS ||
+    update.status === SellerPayoutStatus.FAILED ||
+    update.status === SellerPayoutStatus.REVERSED
+  )) {
+    await notifySellerPayoutStatus({
+      payoutId: payout.id,
+      attemptNumber: attempt.attemptNumber,
+      status: update.status,
+    });
+  }
 
   return { status: update.status, reason: failureReason };
 }

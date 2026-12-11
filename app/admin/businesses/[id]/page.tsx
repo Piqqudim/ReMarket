@@ -161,7 +161,7 @@ export default function BusinessDetailsPage() {
     try {
       const [businessResponse, categoriesResponse] = await Promise.all([
         fetch(`/api/admin/businesses/${businessId}`, { cache: "no-store" }),
-        fetch("/api/categories", { cache: "no-store" }),
+        fetch("/api/categories?type=business&includeEmpty=true", { cache: "no-store" }),
       ]);
       const businessData: unknown = await businessResponse.json();
       const categoriesData: unknown = await categoriesResponse.json();

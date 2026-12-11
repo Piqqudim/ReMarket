@@ -135,6 +135,50 @@ enum PaymentMethod {
   OTHER
 }
 
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  PARTIALLY_PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum InvoiceEmailStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+enum ProductSlotPurchaseStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  COMPLETED
+  DISABLED
+}
+
+enum HomepageSectionType {
+  RECENT_PRODUCTS
+  PRICE_BELOW
+  PRICE_RANGE
+  DISCOUNTED
+  CATEGORY
+  POPULAR
+  FEATURED
+  SELLER
+  CAMPAIGN
+  CUSTOM
+}
+
 enum DeliveryQuoteStatus {
   OPEN
   SELECTED
@@ -479,6 +523,11 @@ model User {
 
   // Orders placed by this buyer.
   orders Order[] @relation("BuyerOrders")
+  buyerInvoices Invoice[] @relation("InvoiceBuyer")
+  sellerSalesDocuments SellerSalesDocument[] @relation("SellerSalesDocumentSeller")
+  productSlotPurchases ProductSlotPurchase[]
+  createdCampaigns Campaign[] @relation("CampaignCreatedBy")
+  createdHomepageSections HomepageSection[] @relation("HomepageSectionCreatedBy")
 
   // Seller orders assigned to this seller account.
   sellerOrders SellerOrder[] @relation("SellerOrders")
@@ -728,6 +777,7 @@ model Category {
   products Product[]
   services Service[]
   requests BuyerRequest[]
+  homepageSections HomepageSection[]
 
   @@index([isActive, sortOrder])
   @@index([parentId])
@@ -815,6 +865,8 @@ model Business {
    * Orders fulfilled by this business.
    */
   sellerOrders SellerOrder[]
+  sellerSalesDocuments SellerSalesDocument[]
+  homepageSections HomepageSection[]
 
   // Shipbubble pickup address registered for this seller location.
   // This is a provider address code, not ReMarket's own Location ID.
@@ -934,6 +986,8 @@ model Product {
   cartItems CartItem[]
 
   orderItems OrderItem[]
+  campaignProducts CampaignProduct[]
+  homepageSectionProducts HomepageSectionProduct[]
 
   /**
    * PRODUCT REVIEWS
@@ -1734,6 +1788,7 @@ model Order {
   sellerOrders SellerOrder[]
 
   payments Payment[]
+  invoice Invoice?
 
   // The selected delivery quote used to create this order.
   deliveryQuote DeliveryQuote?
@@ -1797,6 +1852,7 @@ model SellerOrder {
 
   // Created only after the buyer confirms delivery for this seller order.
   settlement SellerSettlement?
+  salesDocument SellerSalesDocument?
 
   acceptedAt DateTime?
 
@@ -1850,6 +1906,9 @@ model OrderItem {
   productImageUrl String?
 
   unitPrice Int
+  // Price and discount snapshot captured at checkout, independent of later listing edits.
+  originalUnitPrice Int?
+  discountTotal Int @default(0)
 
   quantity Int
 
@@ -1918,6 +1977,212 @@ model Payment {
 
   @@index([orderId, createdAt])
   @@index([status, createdAt])
+}
+
+model ProductSlotPackage {
+  id String @id @default(cuid())
+  name String
+  description String?
+  slotCount Int
+  price Int
+  currency String @default("NGN") @db.VarChar(3)
+  isActive Boolean @default(true)
+  sortOrder Int @default(0)
+  purchases ProductSlotPurchase[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+model ProductSlotPurchase {
+  id String @id @default(cuid())
+  sellerId String
+  seller User @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  packageId String?
+  package ProductSlotPackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  packageName String
+  slotCount Int
+  amount Int
+  currency String @default("NGN") @db.VarChar(3)
+  status ProductSlotPurchaseStatus @default(PENDING)
+  provider String @default("PAYSTACK")
+  providerReference String @unique
+  providerAccessCode String?
+  authorizationUrl String?
+  providerTransactionId String?
+  idempotencyKey String? @unique
+  failureReason String?
+  metadata Json?
+  paidAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sellerId, status, createdAt])
+  @@index([status, createdAt])
+}
+
+/** Promotional campaign metadata. Product prices are never changed by campaign inclusion. */
+model Campaign {
+  id String @id @default(cuid())
+  name String
+  description String?
+  bannerImageUrl String?
+  status CampaignStatus @default(DRAFT)
+  startsAt DateTime
+  endsAt DateTime
+  isPublished Boolean @default(false)
+  createdById String
+  createdBy User @relation("CampaignCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  products CampaignProduct[]
+  homepageSections HomepageSection[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, startsAt, endsAt])
+  @@index([isPublished, startsAt, endsAt])
+  @@index([createdById, createdAt])
+}
+
+/** Product inclusion is a merchandising selection only; it never silently changes a seller's price. */
+model CampaignProduct {
+  id String @id @default(cuid())
+  campaignId String
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  productId String
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([campaignId, productId])
+  @@index([productId])
+}
+
+model HomepageSection {
+  id String @id @default(cuid())
+  title String
+  description String?
+  type HomepageSectionType
+  isActive Boolean @default(true)
+  sortOrder Int @default(0)
+  minPrice Int?
+  maxPrice Int?
+  productLimit Int @default(12)
+  startsAt DateTime?
+  endsAt DateTime?
+  categoryId String?
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  businessId String?
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  campaignId String?
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  configuration Json?
+  createdById String
+  createdBy User @relation("HomepageSectionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  products HomepageSectionProduct[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@index([type, isActive])
+  @@index([categoryId])
+  @@index([businessId])
+  @@index([campaignId])
+  @@index([startsAt, endsAt])
+}
+
+model HomepageSectionProduct {
+  id String @id @default(cuid())
+  sectionId String
+  section HomepageSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  productId String
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sortOrder Int @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([sectionId, productId])
+  @@index([sectionId, sortOrder])
+  @@index([productId])
+}
+
+/** Buyer-facing invoice generated from a verified, paid order snapshot. */
+model Invoice {
+  id String @id @default(cuid())
+  invoiceNumber String @unique
+  orderId String @unique
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  buyerId String
+  buyer User @relation("InvoiceBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  status InvoiceStatus @default(ISSUED)
+  currency String @default("NGN") @db.VarChar(3)
+  itemsSubtotal Int
+  deliveryFee Int @default(0)
+  totalAmount Int
+  amountPaid Int @default(0)
+  outstandingAmount Int @default(0)
+  snapshot Json
+  issuedAt DateTime
+  emailDeliveries InvoiceEmailDelivery[]
+  creditNotes CreditNote[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([buyerId, issuedAt])
+  @@index([status, issuedAt])
+}
+
+/** Seller-only sales record for the seller's portion of a multi-seller order. */
+model SellerSalesDocument {
+  id String @id @default(cuid())
+  documentNumber String @unique
+  sellerOrderId String @unique
+  sellerOrder SellerOrder @relation(fields: [sellerOrderId], references: [id], onDelete: Restrict)
+  sellerId String
+  seller User @relation("SellerSalesDocumentSeller", fields: [sellerId], references: [id], onDelete: Restrict)
+  businessId String
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  currency String @default("NGN") @db.VarChar(3)
+  grossSalesAmount Int
+  commissionAmount Int?
+  netPayoutAmount Int?
+  snapshot Json
+  issuedAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sellerId, issuedAt])
+  @@index([businessId, issuedAt])
+}
+
+model InvoiceEmailDelivery {
+  id String @id @default(cuid())
+  invoiceId String
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recipient String
+  status InvoiceEmailStatus @default(PENDING)
+  attemptCount Int @default(0)
+  lastError String?
+  lastAttemptAt DateTime?
+  sentAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([invoiceId, recipient])
+  @@index([status, updatedAt])
+}
+
+model CreditNote {
+  id String @id @default(cuid())
+  creditNoteNumber String @unique
+  invoiceId String
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amount Int
+  reason String
+  status String @default("ISSUED")
+  snapshot Json
+  issuedAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([invoiceId, issuedAt])
 }
 
 /**

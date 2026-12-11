@@ -12,6 +12,7 @@ import { createNotification } from "@/lib/notifications";
 import { validateProductPricing } from "@/lib/product-pricing";
 import { prisma } from "@/lib/prisma";
 import { getGrantedProductSlotBonus } from "@/lib/referrals";
+import { getPurchasedProductSlotCount } from "@/lib/product-slots";
 
 const BASE_MAX_ACTIVE_PRODUCTS = 100;
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -296,9 +297,12 @@ async function createProductWithCapacity(input: {
               ? await getGrantedProductSlotBonus(business.ownerId, tx)
               : 0;
 
+            const purchasedSlots = business.ownerId
+              ? await getPurchasedProductSlotCount(business.ownerId, tx)
+              : 0;
             const maximum =
               BASE_MAX_ACTIVE_PRODUCTS +
-              Math.max(0, Number(referralBonusSlots) || 0);
+              Math.max(0, Number(referralBonusSlots) || 0) + purchasedSlots;
 
             if (activeCount >= maximum) {
               throw new ProductCapacityError(activeCount, maximum);

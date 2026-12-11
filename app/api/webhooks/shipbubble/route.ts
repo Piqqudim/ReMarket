@@ -260,6 +260,7 @@ export async function POST(request: Request) {
         sellerOrder: {
           select: {
             id: true,
+            sellerId: true,
             sellerOrderCode: true,
             status: true,
             orderId: true,
@@ -428,6 +429,7 @@ export async function POST(request: Request) {
         orderCode: shipment.sellerOrder.order.orderCode,
         sellerOrderId: shipment.sellerOrder.id,
         sellerOrderCode: shipment.sellerOrder.sellerOrderCode,
+        sellerId: shipment.sellerOrder.sellerId,
       };
     }, {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -457,6 +459,32 @@ export async function POST(request: Request) {
         });
       } catch (notificationError) {
         console.error("SHIPBUBBLE_TRACKING_NOTIFICATION_ERROR:", notificationError);
+      }
+
+      try {
+        const readableStatus = mappedStatus?.replace(/_/g, " ").toLowerCase() ?? "updated";
+        await createNotification({
+          userId: result.sellerId,
+          type: NotificationType.ORDER_STATUS_UPDATED,
+          title: "Delivery update for your order",
+          message: `Courier status for order ${result.sellerOrderCode}: ${readableStatus}${eventLocation ? ` at ${eventLocation}` : ""}.`,
+          priority: mappedStatus === ShipmentStatus.DELIVERY_FAILED
+            ? NotificationPriority.HIGH
+            : NotificationPriority.NORMAL,
+          dedupeKey: `shipbubble-seller-status:${shipment.id}:${providerEventKey}`,
+          data: {
+            orderId: result.orderId,
+            orderCode: result.orderCode,
+            sellerOrderId: result.sellerOrderId,
+            sellerOrderCode: result.sellerOrderCode,
+            shipmentId: shipment.id,
+            shipmentStatus: mappedStatus,
+            trackingCode: shipment.trackingCode,
+            href: "/seller/orders",
+          } as Prisma.InputJsonValue,
+        });
+      } catch (notificationError) {
+        console.error("SHIPBUBBLE_SELLER_DELIVERY_NOTIFICATION_ERROR:", notificationError);
       }
     }
 

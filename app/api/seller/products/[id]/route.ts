@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSellerAccount } from "@/lib/seller-auth";
 import { createNotification } from "@/lib/notifications";
+import { notifySavedBuyersOfProductDiscount } from "@/lib/product-discount-notifications";
 
 const MAX_PRODUCT_ID_LENGTH = 100;
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -622,6 +623,23 @@ export async function PATCH(
         },
       });
     });
+
+    if (priceProvided || originalPriceProvided) {
+      try {
+        await notifySavedBuyersOfProductDiscount({
+          productId: product.id,
+          productName: product.name,
+          businessName: product.business.name,
+          previousPrice: existing.price,
+          previousOriginalPrice: existing.originalPrice,
+          currentPrice: product.price,
+          currentOriginalPrice: product.originalPrice,
+          updatedAt: product.updatedAt,
+        });
+      } catch (discountNotificationError) {
+        console.error("SELLER_PRODUCT_DISCOUNT_NOTIFICATION_ERROR:", discountNotificationError);
+      }
+    }
 
     if (availabilityChanged) {
       await notifyAdminsOfProductEvent({

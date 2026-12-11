@@ -60,6 +60,8 @@ type CheckoutLine = {
   productName: string;
   productImageUrl: string | null;
   unitPrice: number;
+  originalUnitPrice: number;
+  discountTotal: number;
   quantity: number;
   lineTotal: number;
   inventoryReserved: boolean;
@@ -110,6 +112,7 @@ const checkoutCartInclude = {
           name: true,
           description: true,
           price: true,
+          originalPrice: true,
           priceMin: true,
           priceMax: true,
           imageUrl: true,
@@ -546,11 +549,22 @@ async function createCheckout(
             throw new CheckoutError("A seller order total exceeds the supported amount.", 400);
           }
 
+          const originalUnitPrice =
+            typeof product.originalPrice === "number" && product.originalPrice > unitPrice
+              ? product.originalPrice
+              : unitPrice;
+          const discountTotal = (originalUnitPrice - unitPrice) * quantity;
+          if (!Number.isSafeInteger(discountTotal) || discountTotal < 0) {
+            throw new CheckoutError(`The discount for "${product.name}" is invalid.`, 400);
+          }
+
           group.items.push({
             productId: product.id,
             productName: product.name,
             productImageUrl: product.imageUrl ?? product.images[0]?.url ?? null,
             unitPrice,
+            originalUnitPrice,
+            discountTotal,
             quantity,
             lineTotal,
             inventoryReserved: product.stockQuantity !== null,
@@ -798,6 +812,8 @@ async function createCheckout(
                   productName: item.productName,
                   productImageUrl: item.productImageUrl,
                   unitPrice: item.unitPrice,
+                  originalUnitPrice: item.originalUnitPrice,
+                  discountTotal: item.discountTotal,
                   quantity: item.quantity,
                   lineTotal: item.lineTotal,
                   inventoryReserved: item.inventoryReserved,

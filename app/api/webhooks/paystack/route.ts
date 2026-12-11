@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { confirmPaystackPayment } from "@/lib/paystack-payment-confirmation";
 import { verifyPaystackWebhookSignature } from "@/lib/paystack";
 import { applyPaystackTransferWebhook } from "@/lib/seller-settlement";
+import { confirmProductSlotPurchase } from "@/lib/product-slot-payment";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -90,6 +91,26 @@ export async function POST(request: Request) {
   const reference = typeof data.reference === "string" ? data.reference.trim() : "";
   if (!reference || reference.length > 120) {
     return NextResponse.json({ error: "Paystack success event has no valid reference." }, { status: 400, headers: noStore });
+  }
+
+  // Product slot purchases share Paystack's charge.success event. Verify
+  // these independently before falling through to order-payment handling.
+  if (reference.startsWith("rmkt_slots_")) {
+    try {
+      const result = await confirmProductSlotPurchase(reference);
+      if (result.handled) {
+        return NextResponse.json(
+          { received: true, processed: result.success, purpose: "product_slots", status: result.status },
+          { status: result.success || result.status === "FAILED" ? 200 : 503, headers: noStore },
+        );
+      }
+    } catch (error) {
+      console.error("PAYSTACK_PRODUCT_SLOT_WEBHOOK_ERROR:", error);
+      return NextResponse.json(
+        { error: "Product slot payment verification failed. The event can be retried." },
+        { status: 503, headers: noStore },
+      );
+    }
   }
 
   const providerTransactionId =

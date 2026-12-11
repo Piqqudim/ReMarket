@@ -50,6 +50,9 @@ type CartFeedback = {
   message: string;
 } | null;
 
+type DynamicHomeSection = { id: string; title: string; description: string | null; type: string; campaignId: string | null; products: RecentProduct[] };
+type ActiveCampaignBanner = { id: string; name: string; description: string | null; bannerImageUrl: string | null; startsAt: string; endsAt: string };
+
 type HomeCategory = ReMarketCategory & {
   parentId: string | null;
   imageUrl: string | null;
@@ -151,8 +154,8 @@ function parseRecentProduct(value: unknown): RecentProduct | null {
     availability: parseAvailability(value.availability),
     imageUrl: cleanString(value.imageUrl),
     category: parseCategoryName(value.category),
-    area: location ? cleanString(location.area) : null,
-    verified: seller?.verified === true || seller?.verification === "VERIFIED",
+    area: (location ? cleanString(location.area) : null) ?? cleanString(value.area),
+    verified: seller?.verified === true || seller?.verification === "VERIFIED" || value.verified === true,
   };
 }
 
@@ -519,6 +522,9 @@ function ProductSkeleton() {
 
 export default function HomePage() {
   const [products, setProducts] = useState<RecentProduct[]>([]);
+  const [homepageSections, setHomepageSections] = useState<DynamicHomeSection[]>([]);
+  const [activeCampaigns, setActiveCampaigns] = useState<ActiveCampaignBanner[]>([]);
+  const [homepageSectionsLoading, setHomepageSectionsLoading] = useState(true);
   const [categories, setCategories] = useState<HomeCategoryNode[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [productsFailed, setProductsFailed] = useState(false);
@@ -549,6 +555,42 @@ export default function HomePage() {
     }
 
     void loadHomepageProducts();
+    return () => controller.abort();
+  }, [reloadKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setHomepageSectionsLoading(true);
+    async function loadConfiguredHomepage() {
+      try {
+        const response = await fetch("/api/homepage/sections", { cache: "no-store", signal: controller.signal });
+        const data: unknown = await response.json().catch(() => null);
+        if (!response.ok || !isRecord(data)) throw new Error("Unable to load configured homepage sections.");
+        const rawSections = Array.isArray(data.sections) ? data.sections : [];
+        const parsedSections: DynamicHomeSection[] = rawSections.flatMap((raw) => {
+          if (!isRecord(raw) || typeof raw.id !== "string" || typeof raw.title !== "string" || !Array.isArray(raw.products)) return [];
+          const items = raw.products.map(parseRecentProduct).filter((item): item is RecentProduct => item !== null);
+          return items.length ? [{ id: raw.id, title: raw.title, description: cleanString(raw.description), type: cleanString(raw.type) ?? "CUSTOM", campaignId: cleanString(raw.campaignId), products: items }] : [];
+        });
+        const parsedCampaigns: ActiveCampaignBanner[] = (Array.isArray(data.campaigns) ? data.campaigns : []).flatMap((raw) => {
+          if (!isRecord(raw) || typeof raw.id !== "string" || typeof raw.name !== "string" || typeof raw.startsAt !== "string" || typeof raw.endsAt !== "string") return [];
+          return [{ id: raw.id, name: raw.name, description: cleanString(raw.description), bannerImageUrl: cleanString(raw.bannerImageUrl), startsAt: raw.startsAt, endsAt: raw.endsAt }];
+        });
+        if (!controller.signal.aborted) {
+          setHomepageSections(parsedSections);
+          setActiveCampaigns(parsedCampaigns);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error("Unable to load configured homepage content:", error);
+          setHomepageSections([]);
+          setActiveCampaigns([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) setHomepageSectionsLoading(false);
+      }
+    }
+    void loadConfiguredHomepage();
     return () => controller.abort();
   }, [reloadKey]);
 
@@ -702,6 +744,21 @@ export default function HomePage() {
             </Link>
           </section>
 
+          {activeCampaigns.length > 0 && (
+            <section aria-label="Active ReMarket campaigns" className="mb-7 grid gap-3 md:grid-cols-2">
+              {activeCampaigns.map((campaign) => {
+                const campaignSection = homepageSections.find((section) => section.type === "CAMPAIGN" && section.campaignId === campaign.id);
+                return (
+                  <article key={campaign.id} className="relative min-h-36 overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-[#FFF0E9] p-5">
+                    {campaign.bannerImageUrl && <img src={campaign.bannerImageUrl} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />}
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#3B2018]/85 to-[#3B2018]/25" />
+                    <div className="relative z-10 max-w-xl text-white"><p className="text-[10px] font-bold uppercase tracking-[0.14em]">ReMarket campaign</p><h2 className="mt-1 text-xl font-black">{campaign.name}</h2>{campaign.description && <p className="mt-1 line-clamp-2 text-xs text-white/90">{campaign.description}</p>}{campaignSection && <a href={`#homepage-section-${campaignSection.id}`} className="mt-3 inline-flex rounded-lg bg-white px-3 py-2 text-xs font-bold text-[#9F2D18]">Explore campaign</a>}</div>
+                  </article>
+                );
+              })}
+            </section>
+          )}
+
           <section aria-labelledby="categories-heading" className="rm-section mb-9">
             <div className="rm-section-heading">
               <div>
@@ -826,6 +883,16 @@ export default function HomePage() {
               </div>
             )}
           </section>
+
+          {!homepageSectionsLoading && homepageSections.map((section) => (
+            <section key={section.id} id={`homepage-section-${section.id}`} aria-labelledby={`homepage-section-heading-${section.id}`} className="rm-section mt-9 scroll-mt-28">
+              <div className="rm-section-heading border-b border-[var(--rm-border)] pb-3">
+                <div className="min-w-0"><h2 id={`homepage-section-heading-${section.id}`} className="rm-section-title">{section.title}</h2>{section.description && <p className="rm-section-subtitle">{section.description}</p>}</div>
+                <Link href="/shop" className="rm-text-link shrink-0">View all <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
+              </div>
+              <div className={productGridClass}>{section.products.map((product) => <ProductCard key={`${section.id}-${product.id}`} product={product} adding={addingProductId === product.id} feedback={cartFeedback} onAddToCart={handleAddToCart} />)}</div>
+            </section>
+          ))}
 
           <footer className="mt-10 flex flex-col gap-3 border-t border-[#EAE6DF] pt-5 text-xs text-[#81766D] sm:flex-row sm:items-center sm:justify-between">
             <div>

@@ -120,7 +120,7 @@ export default function NewBusinessPage() {
     const controller = new AbortController();
     async function loadCategories() {
       try {
-        const response = await fetch("/api/categories", { cache: "no-store", signal: controller.signal });
+        const response = await fetch("/api/categories?type=business&includeEmpty=true", { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error("Unable to load categories.");
         const data: unknown = await response.json();
         if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid categories response.");

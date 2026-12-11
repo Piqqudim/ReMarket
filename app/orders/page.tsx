@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   CalendarDays,
+  FileText,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -577,6 +578,9 @@ export default function OrdersPage() {
                   <span className="block text-sm font-bold tabular-nums text-[var(--rm-ink)]">{pagination.total}</span>
                 </span>
               </div>
+              <Link href="/invoices" className="rm-button rm-button-secondary min-h-11">
+                <FileText className="h-4 w-4" /> My invoices
+              </Link>
               <Link href="/shop" className="rm-button rm-button-primary min-h-11">
                 <ShoppingBag className="h-4 w-4" /> Continue shopping
               </Link>

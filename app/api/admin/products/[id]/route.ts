@@ -12,7 +12,9 @@ import { createNotification } from "@/lib/notifications";
 import { validateProductPricing } from "@/lib/product-pricing";
 import { prisma } from "@/lib/prisma";
 import { getGrantedProductSlotBonus } from "@/lib/referrals";
+import { getPurchasedProductSlotCount } from "@/lib/product-slots";
 import { writeAdminAuditLog } from "@/lib/admin-audit";
+import { notifySavedBuyersOfProductDiscount } from "@/lib/product-discount-notifications";
 
 const BASE_MAX_ACTIVE_PRODUCTS = 100;
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -272,6 +274,8 @@ async function updateProductWithRetry(input: {
   product: NonNullable<Awaited<ReturnType<typeof getProduct>>>;
   ownerId: string | null;
   previousAvailability: Availability;
+  previousPrice: number | null;
+  previousOriginalPrice: number | null;
 }> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -348,7 +352,10 @@ async function updateProductWithRetry(input: {
           const referralBonusSlots = current.business.ownerId
             ? await getGrantedProductSlotBonus(current.business.ownerId, tx)
             : 0;
-          const maximum = BASE_MAX_ACTIVE_PRODUCTS + Math.max(0, Number(referralBonusSlots) || 0);
+          const purchasedSlots = current.business.ownerId
+            ? await getPurchasedProductSlotCount(current.business.ownerId, tx)
+            : 0;
+          const maximum = BASE_MAX_ACTIVE_PRODUCTS + Math.max(0, Number(referralBonusSlots) || 0) + purchasedSlots;
           if (activeCount >= maximum) throw new ProductCapacityError(activeCount, maximum);
         }
 
@@ -444,7 +451,13 @@ async function updateProductWithRetry(input: {
           } as Prisma.InputJsonValue,
         });
 
-        return { product: updated, ownerId: current.business.ownerId, previousAvailability: current.availability };
+        return {
+          product: updated,
+          ownerId: current.business.ownerId,
+          previousAvailability: current.availability,
+          previousPrice: current.price,
+          previousOriginalPrice: current.originalPrice,
+        };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       if (isPrismaErrorCode(error, "P2034") && attempt < 3) continue;
@@ -573,6 +586,22 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
     const updated = await updateProductWithRetry({ productId, adminId: auth.user.id, data, imageInputs, pricingWasProvided });
     const availabilityChanged = updated.product.availability !== updated.previousAvailability;
+    if (hasOwn(body, "price") || hasOwn(body, "originalPrice")) {
+      try {
+        await notifySavedBuyersOfProductDiscount({
+          productId: updated.product.id,
+          productName: updated.product.name,
+          businessName: updated.product.business.name,
+          previousPrice: updated.previousPrice,
+          previousOriginalPrice: updated.previousOriginalPrice,
+          currentPrice: updated.product.price,
+          currentOriginalPrice: updated.product.originalPrice,
+          updatedAt: updated.product.updatedAt,
+        });
+      } catch (discountNotificationError) {
+        console.error("ADMIN_PRODUCT_DISCOUNT_NOTIFICATION_ERROR:", discountNotificationError);
+      }
+    }
     await notifyProductOwner({
       ownerId: updated.ownerId,
       productId: updated.product.id,
