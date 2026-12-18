@@ -1,199 +1,100 @@
-
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getSession } from "next-auth/react";
+import { Home, LayoutGrid, MapPin, ShoppingCart, UserCircle } from "lucide-react";
 
-import {
-  Home,
-  ShoppingBag,
-  UserCircle,
-} from "lucide-react";
+import { CART_CHANGED_EVENT, requestCartDrawer } from "@/components/storefront/product-model";
 
 type AccountRole = "ADMIN" | "BUYER" | "SELLER";
 
 function parseAccountRole(value: unknown): AccountRole | null {
-  if (
-    value === "ADMIN" ||
-    value === "BUYER" ||
-    value === "SELLER"
-  ) {
-    return value;
-  }
-
-  return null;
+  return value === "ADMIN" || value === "BUYER" || value === "SELLER" ? value : null;
 }
 
-/*
- * The public mobile navigation should not appear
- * inside the separate seller/admin workspaces
- * or authentication screens.
- */
+/* The public tab bar is hidden inside seller/admin workspaces and auth screens. */
 function shouldHidePublicNavigation(pathname: string): boolean {
-  const hiddenPrefixes = [
-    "/admin",
-    "/seller",
-    "/buyer/login",
-    "/buyer/signup",
-    "/seller/login",
-    "/seller/signup",
-  ];
-
-  return hiddenPrefixes.some(
-    (prefix) =>
-      pathname === prefix ||
-      pathname.startsWith(`${prefix}/`),
-  );
+  const hiddenPrefixes = ["/admin", "/seller", "/buyer/login", "/buyer/signup", "/checkout"];
+  return hiddenPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
-/*
- * Determine when Account should appear active.
- *
- * Messages and Notifications have their own
- * header shortcuts, so they do not activate
- * the Account tab.
- */
-function isAccountPath(pathname: string): boolean {
-  const accountPrefixes = [
-    "/profile",
-    "/saved",
-    "/account",
-  ];
-
-  return accountPrefixes.some(
-    (prefix) =>
-      pathname === prefix ||
-      pathname.startsWith(`${prefix}/`),
-  );
+function startsWithAny(pathname: string, prefixes: string[]) {
+  return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 export default function MobileBottomNav() {
   const pathname = usePathname();
-
-  const [accountRole, setAccountRole] =
-    useState<AccountRole | null>(null);
-
-  const [isAuthenticated, setIsAuthenticated] =
-    useState(false);
-
+  const [accountRole, setAccountRole] = useState<AccountRole | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [cartCount, setCartCount] = useState(0);
   const requestVersionRef = useRef(0);
 
-  /*
-   * =========================================
-   * LOAD ACCOUNT SESSION
-   * =========================================
-   *
-   * Refresh the session on initial load,
-   * route changes and browser focus.
-   */
-
+  /* ---------------- Session ---------------- */
   useEffect(() => {
     let cancelled = false;
 
     async function loadAccount() {
-      const requestVersion =
-        ++requestVersionRef.current;
-
+      const requestVersion = ++requestVersionRef.current;
       try {
         const session = await getSession();
-
-        if (
-          cancelled ||
-          requestVersion !== requestVersionRef.current
-        ) {
-          return;
-        }
-
-        const rawUser = session?.user as
-          | {
-              role?: unknown;
-            }
-          | undefined;
-
-        if (!rawUser) {
-          setIsAuthenticated(false);
-          setAccountRole(null);
-          return;
-        }
-
-        setIsAuthenticated(true);
-        setAccountRole(
-          parseAccountRole(rawUser.role),
-        );
+        if (cancelled || requestVersion !== requestVersionRef.current) return;
+        const rawUser = session?.user as { role?: unknown } | undefined;
+        setIsAuthenticated(Boolean(rawUser));
+        setAccountRole(rawUser ? parseAccountRole(rawUser.role) : null);
       } catch (error) {
-        if (
-          cancelled ||
-          requestVersion !== requestVersionRef.current
-        ) {
-          return;
-        }
-
-        console.error(
-          "Mobile navigation session error:",
-          error,
-        );
-
+        if (cancelled || requestVersion !== requestVersionRef.current) return;
+        console.error("Mobile navigation session error:", error);
         setIsAuthenticated(false);
         setAccountRole(null);
       }
     }
 
-    function handleWindowFocus() {
-      void loadAccount();
-    }
-
+    const onFocus = () => void loadAccount();
     void loadAccount();
-
-    window.addEventListener(
-      "focus",
-      handleWindowFocus,
-    );
-
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
-
       requestVersionRef.current += 1;
-
-      window.removeEventListener(
-        "focus",
-        handleWindowFocus,
-      );
+      window.removeEventListener("focus", onFocus);
     };
   }, [pathname]);
 
-  /*
-   * =========================================
-   * ROUTE VISIBILITY
-   * =========================================
-   */
+  /* ---------------- Cart badge (buyers only) ---------------- */
+  useEffect(() => {
+    if (accountRole !== "BUYER") return;
 
-  if (shouldHidePublicNavigation(pathname)) {
-    return null;
-  }
+    let cancelled = false;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/cart", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) return;
+        const data: unknown = await response.json();
+        const count =
+          typeof data === "object" && data !== null && typeof (data as { itemCount?: unknown }).itemCount === "number"
+            ? Math.max(0, Math.floor((data as { itemCount: number }).itemCount))
+            : 0;
+        if (!cancelled) setCartCount(count);
+      } catch {
+        /* the badge is decorative; ignore network errors */
+      }
+    }
 
-  /*
-   * =========================================
-   * ACTIVE NAVIGATION
-   * =========================================
-   */
+    const onChange = () => void refresh();
+    void refresh();
+    window.addEventListener(CART_CHANGED_EVENT, onChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CART_CHANGED_EVENT, onChange);
+    };
+  }, [accountRole]);
 
-  const homeActive = pathname === "/";
-
-  const productsActive =
-    pathname === "/shop" ||
-    pathname.startsWith("/shop/") ||
-    pathname.startsWith("/product/");
-
-  const accountActive =
-    isAccountPath(pathname);
-
-  /*
-   * =========================================
-   * ACCOUNT DESTINATION
-   * =========================================
-   */
+  if (shouldHidePublicNavigation(pathname)) return null;
 
   const accountHref = !isAuthenticated
     ? "/buyer/login"
@@ -203,107 +104,50 @@ export default function MobileBottomNav() {
         ? "/seller"
         : "/profile";
 
-  /*
-   * =========================================
-   * NAVIGATION ITEMS
-   * =========================================
-   */
-
   const items = [
+    { label: "Home", href: "/", active: pathname === "/", icon: Home },
     {
-      label: "Home",
-      href: "/",
-      active: homeActive,
-      icon: Home,
-    },
-    {
-      label: "Products",
+      label: "Categories",
       href: "/shop",
-      active: productsActive,
-      icon: ShoppingBag,
+      active: startsWithAny(pathname, ["/shop", "/search", "/product"]),
+      icon: LayoutGrid,
     },
+    { label: "Nearby", href: "/near-me", active: startsWithAny(pathname, ["/near-me"]), icon: MapPin },
+    { label: "Cart", href: "/cart", active: startsWithAny(pathname, ["/cart"]), icon: ShoppingCart, badge: accountRole === "BUYER" ? cartCount : 0 },
     {
       label: "Account",
       href: accountHref,
-      active: accountActive,
+      active: startsWithAny(pathname, ["/profile", "/saved", "/account", "/orders", "/settings"]),
       icon: UserCircle,
     },
   ];
 
-  /*
-   * =========================================
-   * RENDER
-   * =========================================
-   */
+  function handleCart(event: MouseEvent<HTMLAnchorElement>) {
+    if (requestCartDrawer()) event.preventDefault();
+  }
 
   return (
-    <nav
-      aria-label="Mobile navigation"
-      className="
-        fixed inset-x-0 bottom-0 z-50
-        border-t border-[#EAE6DF]
-        bg-white/95 px-2 pt-2
-        shadow-[0_-4px_18px_rgba(23,32,42,0.04)]
-        backdrop-blur
-        lg:hidden
-      "
-      style={{
-        paddingBottom:
-          "max(8px, env(safe-area-inset-bottom))",
-      }}
-    >
-      <div
-        className="
-          mx-auto grid w-full max-w-[600px]
-          grid-cols-3
-        "
-      >
+    <nav aria-label="Mobile navigation" className="rm2-tabbar lg:hidden">
+      <div className="rm2-tabbar-inner">
         {items.map((item) => {
           const Icon = item.icon;
-
           return (
             <Link
               key={item.label}
               href={item.href}
-              aria-current={
-                item.active ? "page" : undefined
-              }
-              className={`
-                flex min-h-[54px]
-                flex-col items-center justify-center
-                gap-1 rounded-xl px-1
-                transition-colors
-                focus-visible:outline-none
-                focus-visible:ring-2
-                focus-visible:ring-inset
-                focus-visible:ring-[#FF5A36]
-                ${
-                  item.active
-                    ? "text-[#FF5A36]"
-                    : "text-[#756B61] hover:bg-[#FFF7F4] hover:text-[#9F2D18]"
-                }
-              `}
+              onClick={item.label === "Cart" ? handleCart : undefined}
+              aria-current={item.active ? "page" : undefined}
+              className="rm2-tab"
             >
-              <Icon
-                className="h-5 w-5"
-                strokeWidth={
-                  item.active ? 2.5 : 2
-                }
-                aria-hidden="true"
-              />
-
-              <span
-                className={`
-                  text-[10px]
-                  ${
-                    item.active
-                      ? "font-bold"
-                      : "font-semibold"
-                  }
-                `}
-              >
-                {item.label}
+              <span className="rm2-tab-icon">
+                <Icon aria-hidden="true" strokeWidth={item.active ? 2.4 : 1.9} />
+                {item.badge ? (
+                  <span className="rm2-tab-badge" key={item.badge}>
+                    {item.badge > 99 ? "99+" : item.badge}
+                  </span>
+                ) : null}
               </span>
+              <span className="rm2-tab-label">{item.label}</span>
             </Link>
           );
         })}

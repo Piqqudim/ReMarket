@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ChevronDown,
-  ChevronRight,
+    ChevronRight,
   Loader2,
   Minus,
   Package,
   Plus,
   ShoppingCart,
   Trash2,
+  X,
 } from "lucide-react";
+
+import { CART_OPEN_EVENT } from "@/components/storefront/product-model";
 
 type CartItem = {
   id: string;
@@ -125,8 +127,37 @@ export default function HomeCartSidebar() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [needsBuyerSignIn, setNeedsBuyerSignIn] = useState(false);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Register as the page's cart drawer so header / bottom-nav cart buttons can
+  // slide it open instead of navigating away from what the shopper is browsing.
+  useEffect(() => {
+    const w = window as Window & { __rmCartDrawer?: boolean };
+    w.__rmCartDrawer = true;
+    const open = () => setExpanded(true);
+    window.addEventListener(CART_OPEN_EVENT, open);
+    return () => {
+      w.__rmCartDrawer = false;
+      window.removeEventListener(CART_OPEN_EVENT, open);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeButtonRef.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [expanded]);
 
   useEffect(() => {
     let active = true;
@@ -278,71 +309,74 @@ export default function HomeCartSidebar() {
     }
   }
 
-  if (!expanded) {
-    return (
-      <aside
-        aria-label="Shopping cart"
-        className="fixed bottom-6 right-4 z-30 hidden lg:block"
-      >
+  return (
+    <>
+      {!expanded && cart.itemCount > 0 && (
         <button
           type="button"
           onClick={() => setExpanded(true)}
           aria-label={`Open cart, ${cart.itemCount} ${cart.itemCount === 1 ? "item" : "items"}`}
           aria-expanded={false}
-          className="flex min-h-12 items-center gap-2.5 rounded-xl border border-[#EAE6DF] bg-white px-4 py-3 text-sm font-semibold text-[#9F2D18] shadow-[0_8px_26px_rgba(23,32,42,0.14)] transition hover:border-[#FFD0C3] hover:bg-[#FFF7F4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36] focus-visible:ring-offset-2"
+          className="rm2-cart-pill"
         >
           <ShoppingCart className="h-[18px] w-[18px]" aria-hidden="true" />
-          <span>Cart</span>
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#FF5A36] px-1.5 text-[10px] font-bold text-white">
+          <span className="rm2-cart-pill-total">{formatNaira(cart.subtotal)}</span>
+          <span className="rm2-cart-pill-count">
             {cart.itemCount > 99 ? "99+" : cart.itemCount}
           </span>
         </button>
-      </aside>
-    );
-  }
+      )}
 
-  return (
+      <div
+        className="rm2-drawer-backdrop"
+        data-open={expanded}
+        onClick={() => setExpanded(false)}
+        aria-hidden="true"
+      />
+
     <aside
-      aria-label="Shopping cart preview"
-      className="fixed bottom-4 right-4 top-[140px] z-30 hidden w-[296px] lg:block xl:w-[312px]"
+      aria-label="Shopping cart"
+      className="rm2-drawer"
+      data-open={expanded}
+      inert={!expanded}
     >
       <section
         aria-labelledby="home-cart-title"
-        className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#EAE6DF] bg-white shadow-[0_10px_30px_rgba(23,32,42,0.12)]"
+        className="flex h-full min-h-0 flex-col overflow-hidden bg-white"
       >
-        <header className="flex shrink-0 items-center justify-between border-b border-[#EAE6DF] bg-[#FCFAF6] px-4 py-3.5">
+        <header className="flex shrink-0 items-center justify-between border-b border-[#ECEEF0] px-4 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FFF0EB] text-[#9F2D18]">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FFF0E9] text-[#FF5A36]">
               <ShoppingCart className="h-[17px] w-[17px]" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h2 id="home-cart-title" className="text-sm font-bold text-[#17202A]">
+              <h2 id="home-cart-title" className="text-base font-bold text-[#111827]">
                 Your cart
               </h2>
-              <p className="mt-0.5 text-[11px] text-[#756B61]" aria-live="polite">
+              <p className="mt-0.5 text-[11px] text-[#667085]" aria-live="polite">
                 {cart.itemCount} {cart.itemCount === 1 ? "item" : "items"}
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setExpanded(false)}
-              aria-label="Collapse cart panel"
-              aria-expanded={true}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#756B61] transition hover:bg-white hover:text-[#9F2D18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36]"
-            >
-              <ChevronDown className="h-4 w-4" aria-hidden="true" />
-            </button>
             <Link
               href="/cart"
-              aria-label="Open full cart page"
-              title="Open full cart"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#756B61] transition hover:bg-white hover:text-[#9F2D18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36]"
+              onClick={() => setExpanded(false)}
+              className="rounded-full px-3 py-1.5 text-xs font-semibold text-[#9F2D18] transition hover:bg-[#FFF0E9]"
             >
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              Full cart
+              <ChevronRight className="ml-0.5 inline h-3.5 w-3.5" aria-hidden="true" />
             </Link>
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={() => setExpanded(false)}
+              aria-label="Close cart"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-[#667085] transition hover:bg-[#F2F4F7] hover:text-[#111827] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36]"
+            >
+              <X className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
           </div>
         </header>
 
@@ -402,6 +436,7 @@ export default function HomeCartSidebar() {
               </p>
               <Link
                 href="/shop"
+                onClick={() => setExpanded(false)}
                 className="mt-4 text-xs font-semibold text-[#9F2D18] transition hover:text-[#FF5A36]"
               >
                 Explore products
@@ -529,7 +564,7 @@ export default function HomeCartSidebar() {
           )}
         </div>
 
-        <footer className="shrink-0 border-t border-[#EAE6DF] bg-[#FCFAF6] p-3.5">
+        <footer className="shrink-0 border-t border-[#ECEEF0] bg-[#F8F9FA] p-4" style={{ paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}>
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-xs font-semibold text-[#756B61]">Items subtotal</p>
             <p className="text-base font-bold tabular-nums text-[#17202A]">
@@ -539,7 +574,7 @@ export default function HomeCartSidebar() {
 
           <Link
             href="/cart"
-            className="flex min-h-10 w-full items-center justify-center rounded-lg border border-[#FFD0C3] bg-white px-3 py-2.5 text-xs font-semibold text-[#9F2D18] transition hover:bg-[#FFF1ED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36] focus-visible:ring-offset-2"
+            className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#FFD0C3] bg-white px-3 py-2.5 text-xs font-semibold text-[#9F2D18] transition hover:bg-[#FFF1ED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36] focus-visible:ring-offset-2"
           >
             View cart
           </Link>
@@ -547,7 +582,7 @@ export default function HomeCartSidebar() {
           {canCheckout ? (
             <Link
               href="/checkout"
-              className="mt-2 flex min-h-10 w-full items-center justify-center rounded-lg bg-[#FF5A36] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-[#E94A28] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36] focus-visible:ring-offset-2"
+              className="mt-2 flex min-h-11 w-full items-center justify-center rounded-full bg-[#FF5A36] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-[#E94A28] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36] focus-visible:ring-offset-2"
             >
               Continue to checkout
             </Link>
@@ -561,5 +596,6 @@ export default function HomeCartSidebar() {
         </footer>
       </section>
     </aside>
+    </>
   );
 }

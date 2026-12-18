@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MouseEvent,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "@/lib/client-auth";
@@ -12,8 +13,12 @@ import { getSession } from "next-auth/react";
 import Link from "next/link";
 import {
   ArrowRight,
-  Bookmark,
   ChevronDown,
+  ChevronRight,
+  Heart,
+  LayoutGrid,
+  Menu,
+  Tag,
   Loader2,
   LogOut,
   LockKeyhole,
@@ -27,6 +32,7 @@ import {
 } from "lucide-react";
 
 import NotificationBell from "@/components/NotificationBell";
+import { requestCartDrawer } from "@/components/storefront/product-model";
 
 type AccountRole = "ADMIN" | "BUYER" | "SELLER";
 type DiscoveryMode = "ALL" | "PRODUCTS" | "SERVICES";
@@ -162,6 +168,10 @@ export default function SiteHeader(_props: SiteHeaderProps) {
   const [categories, setCategories] = useState<HeaderCategory[]>([]);
   const [openCategoryId, setOpenCategoryId] = useState<string | null>(null);
   const [mobileCategoryId, setMobileCategoryId] = useState<string | null>(null);
+  const [megaOpen, setMegaOpen] = useState(false);
+  const [megaRootId, setMegaRootId] = useState<string | null>(null);
+  const [searchCategoryId, setSearchCategoryId] = useState("");
+  const [compact, setCompact] = useState(false);
 
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const requestVersionRef = useRef(0);
@@ -318,7 +328,36 @@ export default function SiteHeader(_props: SiteHeaderProps) {
     setAccountMenuError("");
     setOpenCategoryId(null);
     setMobileCategoryId(null);
+    setMegaOpen(false);
   }, [pathname]);
+
+  // Mobile: tuck the logo row away while scrolling down so search + category
+  // chips stay in reach without eating the small screen. rAF-throttled and
+  // passive so it never blocks scrolling.
+  useEffect(() => {
+    let lastY = window.scrollY;
+    let ticking = false;
+
+    function update() {
+      ticking = false;
+      const y = window.scrollY;
+      const delta = y - lastY;
+      if (y < 120) setCompact(false);
+      else if (delta > 8) setCompact(true);
+      else if (delta < -8) setCompact(false);
+      if (Math.abs(delta) > 8) lastY = y;
+    }
+
+    function onScroll() {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(update);
+      }
+    }
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   function closeAccountMenu() {
     setAccountMenuOpen(false);
@@ -328,6 +367,7 @@ export default function SiteHeader(_props: SiteHeaderProps) {
   function closeCategoryMenus() {
     setOpenCategoryId(null);
     setMobileCategoryId(null);
+    setMegaOpen(false);
   }
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
@@ -336,31 +376,50 @@ export default function SiteHeader(_props: SiteHeaderProps) {
     if (!query) return;
 
     const params = new URLSearchParams({ q: query, type: "product" });
+    const scoped = categories.find((category) => category.id === searchCategoryId);
+    if (scoped) {
+      params.set("categoryId", scoped.id);
+      params.set("category", scoped.name);
+    }
     closeAccountMenu();
     closeCategoryMenus();
     router.push(`/search?${params.toString()}`);
   }
 
-  function renderSearchForm() {
+  function renderSearchForm(variant: "desktop" | "mobile") {
     return (
-      <form onSubmit={handleSearch} role="search" className="rm-search w-full">
+      <form onSubmit={handleSearch} role="search" className="rm2-search" data-variant={variant}>
+        {variant === "desktop" && categories.length > 0 && (
+          <label className="rm2-search-scope">
+            <span className="sr-only">Search in category</span>
+            <select
+              value={searchCategoryId}
+              onChange={(event) => setSearchCategoryId(event.target.value)}
+            >
+              <option value="">All categories</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </label>
+        )}
+        <Search className="rm2-search-icon" aria-hidden="true" />
         <input
           type="search"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Search products"
+          placeholder={variant === "desktop" ? "Search products, local shops and deals in Nigeria…" : "Search products nearby…"}
           aria-label="Search products"
           autoComplete="off"
+          enterKeyHint="search"
           maxLength={100}
-          className="min-w-0 flex-1"
         />
-        <button
-          type="submit"
-          aria-label="Search products"
-          disabled={!searchQuery.trim()}
-          className="disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral-dark focus-visible:ring-offset-2"
-        >
-          <Search className="h-4 w-4" aria-hidden="true" />
+        <button type="submit" aria-label="Search" disabled={!searchQuery.trim()}>
+          <Search className="h-[18px] w-[18px]" aria-hidden="true" />
+          <span className="rm2-search-label">Search</span>
         </button>
       </form>
     );
@@ -386,22 +445,20 @@ export default function SiteHeader(_props: SiteHeaderProps) {
     }
   }
 
-  const productsActive =
-    pathname === "/shop" ||
-    pathname.startsWith("/shop/") ||
-    pathname.startsWith("/product/") ||
-    pathname === "/search" ||
-    pathname.startsWith("/search/");
-
-  function desktopLinkClass(active: boolean) {
-    return `rounded-full px-3 py-2.5 text-sm font-semibold transition ${
-      active
-        ? "bg-coral-light text-coral-dark"
-        : "text-text hover:bg-coral-light hover:text-coral-dark"
-    }`;
-  }
-
+  const megaRoot =
+    categories.find((category) => category.id === megaRootId) ??
+    categories.find((category) => category.children.length > 0) ??
+    categories[0] ??
+    null;
   const activeCategory = categories.find((category) => category.id === openCategoryId);
+  const barCategories = categories.slice(0, 7);
+  const firstName = account?.name?.trim().split(/\s+/)[0] ?? null;
+  const sellHref =
+    account?.role === "SELLER" ? "/seller" : account?.role === "BUYER" ? "/profile#seller-onboarding" : "/seller/signup";
+
+  function handleCartClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (requestCartDrawer()) event.preventDefault();
+  }
 
   const accountMenuContent = (
     <div
@@ -531,86 +588,160 @@ export default function SiteHeader(_props: SiteHeaderProps) {
   );
 
   return (
-    <header className="rm-site-header">
-      <div className="rm-container grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 py-3 lg:flex lg:min-h-[var(--rm-header-height)] lg:gap-4 lg:py-0 xl:gap-6">
-        <Link href="/" aria-label="ReMarket home" className="rm-brand order-1 min-w-0 text-coral-dark lg:w-[170px] lg:shrink-0 xl:w-[190px]">
-          <span className="rm-brand-mark">
-            <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="truncate">ReMarket</span>
-        </Link>
-
-        <nav aria-label="Main navigation" className="order-2 hidden shrink-0 items-center gap-1 lg:flex">
-          <Link href="/" aria-current={pathname === "/" ? "page" : undefined} className={desktopLinkClass(pathname === "/")}>Home</Link>
-          <Link href="/shop" aria-current={productsActive ? "page" : undefined} className={desktopLinkClass(productsActive)}>Products</Link>
-        </nav>
-
-        <div className="order-3 col-span-2 min-w-0 lg:col-span-1 lg:min-w-[180px] lg:flex-1">{renderSearchForm()}</div>
-
-        <div className="rm-header-actions order-2 shrink-0 lg:order-4">
-          <Link href="/cart" aria-label={`Shopping cart, ${cartCount} ${cartCount === 1 ? "item" : "items"}`} title="Shopping cart" className="rm-header-action relative">
-            <ShoppingCart className="h-5 w-5" aria-hidden="true" />
-            {cartCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-surface bg-coral-dark px-1 text-[9px] font-extrabold leading-none text-white">
-                {cartCount > 99 ? "99+" : cartCount}
-              </span>
-            )}
+    <header className="rm2-header" data-compact={compact}>
+      {/* ---------- Row 1: brand · location · search · actions ---------- */}
+      <div className="rm2-header-top">
+        <div className="rm-container rm2-header-row">
+          <Link href="/" aria-label="ReMarket home" className="rm-brand rm2-brand text-coral-dark">
+            <span className="rm-brand-mark">
+              <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="rm2-brand-text">
+              <span className="truncate">ReMarket</span>
+              <span className="rm2-brand-tag">Find it nearby</span>
+            </span>
           </Link>
-          <NotificationBell />
-          <div ref={accountMenuRef} className="relative shrink-0">
-            <button type="button" onClick={() => { setAccountMenuError(""); setAccountMenuOpen((open) => !open); }} aria-label="Open account menu" aria-expanded={accountMenuOpen} aria-controls="site-header-account-menu" className={`rm-header-action shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral-dark focus-visible:ring-offset-2 ${account ? "bg-coral-light text-coral-dark" : ""}`}>
-              {account?.role === "SELLER" ? <Store className="h-5 w-5" aria-hidden="true" /> : <UserCircle className="h-6 w-6" aria-hidden="true" />}
-            </button>
-            <div
-              id="site-header-account-menu"
-              hidden={!accountMenuOpen}
-              className="absolute right-0 top-full z-[90] mt-2 w-72 max-w-[calc(100vw-2rem)]"
-            >
-              {accountMenuOpen ? accountMenuContent : null}
+
+          <Link href="/near-me" className="rm2-location" aria-label="Shop from sellers near you">
+            <MapPin className="h-4 w-4" aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="rm2-location-kicker">Shop near</span>
+              <span className="rm2-location-value">Your area</span>
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+          </Link>
+
+          <div className="rm2-search-slot">{renderSearchForm("desktop")}</div>
+
+          <div className="rm2-actions">
+            <div ref={accountMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuError("");
+                  setAccountMenuOpen((open) => !open);
+                }}
+                aria-label="Open account menu"
+                aria-expanded={accountMenuOpen}
+                aria-controls="site-header-account-menu"
+                className="rm2-action rm2-account"
+                data-active={Boolean(account) || undefined}
+              >
+                {account?.role === "SELLER" ? (
+                  <Store className="h-5 w-5" aria-hidden="true" />
+                ) : (
+                  <UserCircle className="h-[22px] w-[22px]" aria-hidden="true" />
+                )}
+                <span className="rm2-account-text">
+                  <span className="rm2-account-kicker">
+                    {account ? `Hello, ${firstName ?? "there"}` : "Hello, sign in"}
+                  </span>
+                  <span className="rm2-account-value">
+                    Account <ChevronDown className="inline h-3 w-3" aria-hidden="true" />
+                  </span>
+                </span>
+              </button>
+              <div
+                id="site-header-account-menu"
+                hidden={!accountMenuOpen}
+                className="rm2-popover absolute right-0 top-full z-[90] mt-2 w-72 max-w-[calc(100vw-2rem)]"
+              >
+                {accountMenuOpen ? accountMenuContent : null}
+              </div>
             </div>
+
+            <Link href="/saved" aria-label="Saved products" title="Saved" className="rm2-action rm2-hide-sm">
+              <Heart className="h-5 w-5" aria-hidden="true" />
+            </Link>
+
+            <NotificationBell />
+
+            <Link
+              href="/cart"
+              onClick={handleCartClick}
+              aria-label={`Shopping cart, ${cartCount} ${cartCount === 1 ? "item" : "items"}`}
+              title="Cart"
+              className="rm2-action relative"
+            >
+              <ShoppingCart className="h-[21px] w-[21px]" aria-hidden="true" />
+              {cartCount > 0 && (
+                <span key={cartCount} className="rm2-count-badge">
+                  {cartCount > 99 ? "99+" : cartCount}
+                </span>
+              )}
+            </Link>
           </div>
         </div>
       </div>
 
-      <div className="relative hidden border-t border-border bg-surface lg:block">
+      {/* ---------- Mobile search row ---------- */}
+      <div className="rm2-mobile-search lg:hidden">
+        <div className="rm-container">{renderSearchForm("mobile")}</div>
+      </div>
+
+      {/* ---------- Desktop category bar + mega-menus ---------- */}
+      <div className="relative hidden border-t border-[#F0F1F3] bg-white lg:block">
         <nav
           aria-label="Product categories"
-          className="relative rm-container"
-          onMouseLeave={() => setOpenCategoryId(null)}
-          onBlurCapture={(event) => {
-            const nextTarget = event.relatedTarget;
-            if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
-              setOpenCategoryId(null);
-            }
+          className="rm-container relative"
+          onMouseLeave={() => {
+            setOpenCategoryId(null);
+            setMegaOpen(false);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Escape") setOpenCategoryId(null);
+            if (event.key === "Escape") {
+              setOpenCategoryId(null);
+              setMegaOpen(false);
+            }
           }}
         >
-          <div className="flex h-[50px] items-center gap-1">
-            <span className="mr-2 shrink-0 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
-              Categories
-            </span>
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {categories.map((category) => {
+          <div className="rm2-catbar">
+            <button
+              type="button"
+              className="rm2-catbar-all"
+              aria-expanded={megaOpen}
+              aria-controls="rm2-mega"
+              onClick={() => {
+                setOpenCategoryId(null);
+                setMegaOpen((open) => !open);
+              }}
+              onMouseEnter={() => {
+                setOpenCategoryId(null);
+                setMegaOpen(true);
+              }}
+            >
+              <Menu className="h-4 w-4" aria-hidden="true" />
+              All Categories
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${megaOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+            </button>
+
+            <span className="rm2-catbar-divider" aria-hidden="true" />
+
+            <Link href="/near-me" onClick={closeCategoryMenus} className="rm2-catbar-link rm2-catbar-hot" onMouseEnter={() => { setMegaOpen(false); setOpenCategoryId(null); }}>
+              <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Nearby deals
+            </Link>
+            <Link href="/shop" onClick={closeCategoryMenus} className="rm2-catbar-link" aria-current={pathname === "/shop" ? "page" : undefined} onMouseEnter={() => { setMegaOpen(false); setOpenCategoryId(null); }}>
+              <Tag className="h-3.5 w-3.5" aria-hidden="true" /> All products
+            </Link>
+
+            <div className="rm2-catbar-scroll">
+              {barCategories.map((category) => {
                 const hasChildren = category.children.length > 0;
                 const isOpen = openCategoryId === category.id;
-
                 return (
                   <div
                     key={category.id}
                     className="flex shrink-0 items-center"
                     onMouseEnter={() => {
-                      if (hasChildren) setOpenCategoryId(category.id);
-                    }}
-                    onFocus={() => {
-                      if (hasChildren) setOpenCategoryId(category.id);
+                      setMegaOpen(false);
+                      setOpenCategoryId(hasChildren ? category.id : null);
                     }}
                   >
                     <Link
                       href={categorySearchHref(category)}
                       onClick={closeCategoryMenus}
-                      className={`rounded-full px-3 py-2 text-[13px] font-semibold transition ${isOpen ? "bg-coral-light text-coral-dark" : "text-text hover:bg-coral-light hover:text-coral-dark"}`}
+                      className="rm2-catbar-link"
+                      data-open={isOpen || undefined}
                     >
                       {category.name}
                     </Link>
@@ -619,8 +750,8 @@ export default function SiteHeader(_props: SiteHeaderProps) {
                         type="button"
                         aria-label={`Open ${category.name} subcategories`}
                         aria-expanded={isOpen}
-                        onClick={() => setOpenCategoryId((current) => current === category.id ? null : category.id)}
-                        className={`-ml-2 mr-1 flex h-7 w-6 items-center justify-center rounded-full transition hover:bg-coral-light ${isOpen ? "text-coral-dark" : "text-muted"}`}
+                        onClick={() => setOpenCategoryId((current) => (current === category.id ? null : category.id))}
+                        className="rm2-catbar-caret"
                       >
                         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
                       </button>
@@ -629,54 +760,93 @@ export default function SiteHeader(_props: SiteHeaderProps) {
                 );
               })}
             </div>
-            <div className="ml-3 flex shrink-0 items-center gap-2 border-l border-border pl-3">
-              <Link href="/near-me" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold text-text transition hover:bg-coral-light hover:text-coral-dark">
-                <MapPin className="h-3.5 w-3.5 text-coral" aria-hidden="true" />Nearby
-              </Link>
-              <Link href="/saved" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold text-text transition hover:bg-coral-light hover:text-coral-dark">
-                <Bookmark className="h-3.5 w-3.5 text-coral" aria-hidden="true" />Saved
-              </Link>
-            </div>
+
+            <Link href={sellHref} className="rm2-catbar-sell">
+              <Store className="h-3.5 w-3.5" aria-hidden="true" /> Sell on ReMarket
+            </Link>
           </div>
 
-          {activeCategory && (
-            <div className="absolute left-1/2 top-full z-[80] w-screen max-w-[1440px] -translate-x-1/2 px-4 sm:px-6" onMouseEnter={() => setOpenCategoryId(activeCategory.id)}>
-              <div className="overflow-hidden rounded-b-2xl border border-border border-t-coral-light bg-surface shadow-[var(--rm-shadow-popover)]">
-                <div className="grid grid-cols-12 gap-6 p-6 xl:p-8">
-                  <div className="col-span-3 rounded-2xl bg-cream p-5">
-                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-coral-light text-coral-dark">
-                      <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">Explore category</p>
-                    <h3 className="mt-1 text-xl font-extrabold text-coral-dark">{activeCategory.name}</h3>
-                    <p className="mt-2 text-sm leading-6 text-muted">Discover products listed by businesses on ReMarket.</p>
-                    <Link href={categorySearchHref(activeCategory)} onClick={closeCategoryMenus} className="mt-5 inline-flex min-h-10 items-center gap-2 rounded-xl bg-coral-dark px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#842513]">
-                      Shop {activeCategory.name}<ArrowRight className="h-4 w-4" aria-hidden="true" />
+          {/* All-categories two-pane mega menu */}
+          {megaOpen && categories.length > 0 && (
+            <div id="rm2-mega" className="rm2-mega">
+              <div className="rm2-mega-panel">
+                <ul className="rm2-mega-roots" role="list">
+                  {categories.map((category) => (
+                    <li key={category.id}>
+                      <Link
+                        href={categorySearchHref(category)}
+                        onClick={closeCategoryMenus}
+                        onMouseEnter={() => setMegaRootId(category.id)}
+                        onFocus={() => setMegaRootId(category.id)}
+                        className="rm2-mega-root"
+                        data-active={megaRoot?.id === category.id || undefined}
+                      >
+                        <span className="truncate">{category.name}</span>
+                        {category.children.length > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+
+                {megaRoot && (
+                  <div className="rm2-mega-body">
+                    <div className="flex items-end justify-between gap-4 border-b border-[#F0F1F3] pb-3">
+                      <div>
+                        <p className="rm2-eyebrow">Browse</p>
+                        <h3 className="text-lg font-extrabold tracking-tight text-[#111827]">{megaRoot.name}</h3>
+                      </div>
+                      <Link href={categorySearchHref(megaRoot)} onClick={closeCategoryMenus} className="rm2-pill-link">
+                        Shop all {megaRoot.name} <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                    {megaRoot.children.length > 0 ? (
+                      <div className="rm2-mega-grid">
+                        {megaRoot.children.map((child) => (
+                          <Link key={child.id} href={categorySearchHref(child)} onClick={closeCategoryMenus} className="rm2-mega-child">
+                            {child.imageUrl ? (
+                              <img src={child.imageUrl} alt="" loading="lazy" />
+                            ) : (
+                              <span className="rm2-mega-child-icon"><LayoutGrid className="h-4 w-4" aria-hidden="true" /></span>
+                            )}
+                            <span className="min-w-0 truncate">{child.name}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="pt-4 text-sm text-[#667085]">Everything in {megaRoot.name}, from sellers around you.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Single-category dropdown */}
+          {activeCategory && !megaOpen && (
+            <div className="rm2-mega" onMouseEnter={() => setOpenCategoryId(activeCategory.id)}>
+              <div className="rm2-mega-panel rm2-mega-panel--single">
+                <div className="rm2-mega-body">
+                  <div className="flex items-end justify-between gap-4 border-b border-[#F0F1F3] pb-3">
+                    <div>
+                      <p className="rm2-eyebrow">Explore</p>
+                      <h3 className="text-lg font-extrabold tracking-tight text-[#111827]">{activeCategory.name}</h3>
+                    </div>
+                    <Link href={categorySearchHref(activeCategory)} onClick={closeCategoryMenus} className="rm2-pill-link">
+                      View all <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   </div>
-
-                  <div className="col-span-9">
-                    <div className="flex items-center justify-between border-b border-border pb-3">
-                      <div>
-                        <h3 className="text-sm font-extrabold text-ink">Browse {activeCategory.name}</h3>
-                        <p className="mt-1 text-xs text-muted">Choose a category to explore its products.</p>
-                      </div>
-                      <Link href={categorySearchHref(activeCategory)} onClick={closeCategoryMenus} className="text-xs font-bold text-coral-dark transition hover:text-coral">View all</Link>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-x-6 gap-y-2 pt-4 xl:grid-cols-4">
-                      {activeCategory.children.map((child) => (
-                        <Link key={child.id} href={categorySearchHref(child)} onClick={closeCategoryMenus} className="group flex min-h-11 items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-text transition hover:bg-cream hover:text-coral-dark">
-                          <span className="min-w-0 truncate">{child.name}</span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-subtle transition group-hover:translate-x-0.5 group-hover:text-coral" aria-hidden="true" />
-                        </Link>
-                      ))}
-                    </div>
+                  <div className="rm2-mega-grid">
+                    {activeCategory.children.map((child) => (
+                      <Link key={child.id} href={categorySearchHref(child)} onClick={closeCategoryMenus} className="rm2-mega-child">
+                        {child.imageUrl ? (
+                          <img src={child.imageUrl} alt="" loading="lazy" />
+                        ) : (
+                          <span className="rm2-mega-child-icon"><LayoutGrid className="h-4 w-4" aria-hidden="true" /></span>
+                        )}
+                        <span className="min-w-0 truncate">{child.name}</span>
+                      </Link>
+                    ))}
                   </div>
-                </div>
-                <div className="flex items-center justify-between border-t border-border bg-page px-6 py-3 xl:px-8">
-                  <p className="text-[11px] text-muted">Find products from businesses near you.</p>
-                  <Link href="/shop" onClick={closeCategoryMenus} className="text-[11px] font-bold text-coral-dark hover:text-coral">Explore ReMarket</Link>
                 </div>
               </div>
             </div>
@@ -684,99 +854,65 @@ export default function SiteHeader(_props: SiteHeaderProps) {
         </nav>
       </div>
 
-      <div className="border-t border-border bg-surface lg:hidden">
-        <div className="rm-container">
-          <div className="flex min-h-[48px] items-center gap-2.5">
-            <span className="shrink-0 text-[10px] font-bold uppercase tracking-[0.1em] text-muted">
-              Shop
-            </span>
-            <nav
-              aria-label="Shop categories"
-              className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              <Link
-                href="/shop"
-                onClick={closeCategoryMenus}
-                className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-text transition hover:border-coral hover:bg-cream hover:text-coral-dark"
-              >
-                All products
-              </Link>
-
-              {categories.map((category) => {
-                const hasChildren = category.children.length > 0;
-                const isExpanded = mobileCategoryId === category.id;
-
-                return (
-                  <div
-                    key={category.id}
-                    className="flex h-9 shrink-0 items-center overflow-hidden rounded-full border border-border bg-surface"
-                  >
-                    <Link
-                      href={categorySearchHref(category)}
-                      onClick={closeCategoryMenus}
-                      className={`inline-flex h-full items-center ${hasChildren ? "pl-3" : "px-3"} text-[11px] font-semibold text-text transition hover:text-coral-dark`}
-                    >
-                      {category.name}
-                    </Link>
-                    {hasChildren && (
-                      <button
-                        type="button"
-                        aria-label={`${isExpanded ? "Hide" : "Show"} ${category.name} subcategories`}
-                        aria-expanded={isExpanded}
-                        aria-controls={`mobile-category-${category.id}`}
-                        onClick={() => setMobileCategoryId((current) => current === category.id ? null : category.id)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition hover:bg-coral-light hover:text-coral-dark"
-                      >
-                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isExpanded ? "rotate-180" : ""}`} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </nav>
-          </div>
-
+      {/* ---------- Mobile category chips ---------- */}
+      <div className="rm2-chipbar lg:hidden">
+        <nav aria-label="Shop categories" className="rm2-chips">
+          <Link href="/shop" onClick={closeCategoryMenus} className="rm2-chip" data-active={pathname === "/shop" || undefined}>
+            <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" /> All
+          </Link>
+          <Link href="/near-me" onClick={closeCategoryMenus} className="rm2-chip rm2-chip-hot">
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Nearby
+          </Link>
           {categories.map((category) => {
-            if (mobileCategoryId !== category.id) return null;
-
-            return (
-              <section
-                id={`mobile-category-${category.id}`}
+            const hasChildren = category.children.length > 0;
+            const isExpanded = mobileCategoryId === category.id;
+            return hasChildren ? (
+              <button
                 key={category.id}
-                aria-label={`${category.name} subcategories`}
-                className="border-t border-border pb-3 pt-3"
+                type="button"
+                aria-expanded={isExpanded}
+                aria-controls={`mobile-category-${category.id}`}
+                onClick={() => setMobileCategoryId((current) => (current === category.id ? null : category.id))}
+                className="rm2-chip"
+                data-active={isExpanded || undefined}
               >
+                {category.name}
+                <ChevronDown className={`h-3 w-3 transition-transform ${isExpanded ? "rotate-180" : ""}`} aria-hidden="true" />
+              </button>
+            ) : (
+              <Link key={category.id} href={categorySearchHref(category)} onClick={closeCategoryMenus} className="rm2-chip">
+                {category.name}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {categories.map((category) =>
+          mobileCategoryId === category.id ? (
+            <section id={`mobile-category-${category.id}`} key={category.id} aria-label={`${category.name} subcategories`} className="rm2-subsheet">
+              <div className="rm-container">
                 <div className="mb-2 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted">Browse category</p>
-                    <h3 className="mt-0.5 truncate text-sm font-extrabold text-coral-dark">{category.name}</h3>
-                  </div>
-                  <Link
-                    href={categorySearchHref(category)}
-                    onClick={closeCategoryMenus}
-                    className="shrink-0 text-[11px] font-bold text-coral-dark hover:underline"
-                  >
+                  <h3 className="truncate text-sm font-extrabold text-[#111827]">{category.name}</h3>
+                  <Link href={categorySearchHref(category)} onClick={closeCategoryMenus} className="shrink-0 text-xs font-bold text-[#FF5A36]">
                     View all
                   </Link>
                 </div>
-
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-3 gap-2">
                   {category.children.map((child) => (
-                    <Link
-                      key={child.id}
-                      href={categorySearchHref(child)}
-                      onClick={closeCategoryMenus}
-                      className="flex min-h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition hover:border-coral hover:bg-cream hover:text-coral-dark"
-                    >
-                      <span className="min-w-0 truncate">{child.name}</span>
-                      <ArrowRight className="h-3 w-3 shrink-0 text-subtle" aria-hidden="true" />
+                    <Link key={child.id} href={categorySearchHref(child)} onClick={closeCategoryMenus} className="rm2-subsheet-item">
+                      {child.imageUrl ? (
+                        <img src={child.imageUrl} alt="" loading="lazy" />
+                      ) : (
+                        <span className="rm2-mega-child-icon"><LayoutGrid className="h-4 w-4" aria-hidden="true" /></span>
+                      )}
+                      <span className="line-clamp-2">{child.name}</span>
                     </Link>
                   ))}
                 </div>
-              </section>
-            );
-          })}
-        </div>
+              </div>
+            </section>
+          ) : null,
+        )}
       </div>
     </header>
   );
