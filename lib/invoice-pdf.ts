@@ -83,6 +83,9 @@ export function generateInvoicePdf(snapshotValue: unknown, invoiceNumber: string
     "",
     `Items subtotal: ${money(order.itemsSubtotal, currency)}`,
     `Delivery fee: ${money(order.deliveryFee, currency)}`,
+    ...(typeof order.couponDiscount === "number" && order.couponDiscount > 0
+      ? [`Coupon discount${typeof order.couponCode === "string" && order.couponCode ? ` (${order.couponCode})` : ""}: -${money(order.couponDiscount, currency)}`]
+      : []),
     `Total: ${money(order.totalAmount, currency)}`,
     `Amount paid: ${money(order.amountPaid, currency)}`,
     `Outstanding: ${money(order.outstandingAmount, currency)}`,

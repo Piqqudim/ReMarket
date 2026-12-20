@@ -2,7 +2,10 @@ import {
   Availability as PrismaAvailability,
   NotificationPriority,
   NotificationType,
+  Prisma,
+  ProductCondition,
 } from "@prisma/client";
+import { attributesForPrisma, parseAttributes, parseCondition } from "@/lib/item-specifics";
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
@@ -49,6 +52,8 @@ type ProductUpdateData = {
   shippingWidthCm?: number | null;
   shippingHeightCm?: number | null;
   keywords?: string[];
+  attributes?: Prisma.InputJsonValue | typeof Prisma.DbNull;
+  condition?: ProductCondition;
 };
 
 function jsonHeaders() {
@@ -428,6 +433,7 @@ export async function PATCH(
       "name", "description", "availability", "keywords", "categoryId",
       "price", "originalPrice", "stockQuantity", "images", "priceMin", "priceMax",
       "shippingWeightKg", "shippingLengthCm", "shippingWidthCm", "shippingHeightCm",
+      "attributes", "condition",
     ]);
     const unsupportedFields = Object.keys(body).filter((key) => !supportedFields.has(key));
     if (unsupportedFields.length > 0) {
@@ -457,6 +463,18 @@ export async function PATCH(
     if (hasOwn(body, "availability")) {
       if (!isAvailability(body.availability)) return jsonError("Invalid availability value.", 400);
       data.availability = body.availability;
+    }
+
+    if (hasOwn(body, "attributes")) {
+      const attributesResult = parseAttributes(body.attributes);
+      if (!attributesResult.valid) return jsonError(attributesResult.error, 400);
+      data.attributes = attributesForPrisma(attributesResult.value);
+    }
+
+    if (hasOwn(body, "condition")) {
+      const conditionResult = parseCondition(body.condition);
+      if (!conditionResult.valid) return jsonError("Invalid item condition.", 400);
+      data.condition = conditionResult.value;
     }
 
     if (hasOwn(body, "keywords")) {

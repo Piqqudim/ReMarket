@@ -28,6 +28,7 @@ import {
   Users,
   Wallet,
   X,
+  ShieldAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -57,6 +58,7 @@ const NAV_GROUPS: Array<{
     items: [
       { label: "Payments", href: "/admin/payments", icon: CreditCard },
       { label: "Settlements", href: "/admin/settlements", icon: Wallet },
+      { label: "Disputes", href: "/admin/disputes", icon: ShieldAlert },
     ],
   },
   {

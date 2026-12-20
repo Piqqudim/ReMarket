@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 
 import Link from "next/link";
+import { sellerPath } from "@/lib/seo";
 
 const CATEGORY_STYLE: Record<
   string,
@@ -874,7 +875,7 @@ export default function HomePage() {
                           (business) => (
                             <Link
                               key={business.id}
-                              href={`/seller/${business.id}`}
+                              href={sellerPath(business.id, business.name)}
                               className="group rounded-2xl border border-orange-100 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:shadow-soft"
                             >
                               <div className="flex items-start justify-between gap-3">
@@ -1040,7 +1041,7 @@ export default function HomePage() {
                                 {/* Business Visual */}
 
                                 <Link
-                                  href={`/seller/${business.id}`}
+                                  href={sellerPath(business.id, business.name)}
                                   className="relative flex h-[92px] items-center justify-center"
                                   style={{
                                     backgroundColor:
@@ -1060,7 +1061,7 @@ export default function HomePage() {
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
                                       <Link
-                                        href={`/seller/${business.id}`}
+                                        href={sellerPath(business.id, business.name)}
                                         className="block truncate text-sm font-bold text-[#17202A]"
                                       >
                                         {business.name}
@@ -1106,7 +1107,7 @@ export default function HomePage() {
                                   </div>
 
                                   <Link
-                                    href={`/seller/${business.id}`}
+                                    href={sellerPath(business.id, business.name)}
                                     className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#FFF1ED] py-2.5 text-[11px] font-bold text-[#9F2D18] transition hover:bg-[#FFE6DF]"
                                   >
                                     Browse

@@ -1,5 +1,6 @@
 "use client";
 
+import { categoryPath, slugify } from "@/lib/seo";
 import {
   useEffect,
   useRef,
@@ -145,12 +146,8 @@ function buildCategoryTree(payload: unknown): HeaderCategory[] {
 }
 
 function categorySearchHref(category: HeaderCategory): string {
-  const params = new URLSearchParams({
-    type: "product",
-    category: category.name,
-    categoryId: category.id,
-  });
-  return `/search?${params.toString()}`;
+  // Crawlable, server-rendered category landing page (see app/c/[category]).
+  return categoryPath(slugify(category.name) || category.id);
 }
 
 export default function SiteHeader(_props: SiteHeaderProps) {
@@ -175,6 +172,32 @@ export default function SiteHeader(_props: SiteHeaderProps) {
 
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const requestVersionRef = useRef(0);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  /*
+   * Publish the header's visible height as --rm2-sticky-top so page-level
+   * sticky bars (filters, store tabs, buy boxes) dock right underneath it,
+   * including when the mobile logo row tucks away on scroll.
+   */
+  useEffect(() => {
+    const node = headerRef.current;
+    if (!node) return;
+    const root = document.documentElement;
+    const update = () => {
+      const tucked = compact && window.matchMedia("(max-width: 1023px)").matches;
+      const topRow = parseFloat(getComputedStyle(node).getPropertyValue("--rm2-top-row")) || 60;
+      const visible = Math.max(0, node.offsetHeight - (tucked ? topRow : 0));
+      root.style.setProperty("--rm2-sticky-top", `${visible}px`);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [compact]);
 
   useEffect(() => {
     let cancelled = false;
@@ -588,7 +611,7 @@ export default function SiteHeader(_props: SiteHeaderProps) {
   );
 
   return (
-    <header className="rm2-header" data-compact={compact}>
+    <header ref={headerRef} className="rm2-header" data-compact={compact}>
       {/* ---------- Row 1: brand · location · search · actions ---------- */}
       <div className="rm2-header-top">
         <div className="rm-container rm2-header-row">

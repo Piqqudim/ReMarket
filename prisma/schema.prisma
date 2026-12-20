@@ -553,6 +553,16 @@ model User {
   shipbubbleAddresses   ShipbubbleAddress[]
 
   adminAuditLogs            AdminAuditLog[]    @relation("AdminAuditActor")
+  // Growth & trust features (2026-12 growth release)
+  storeFollows        StoreFollow[]
+  disputesOpened      OrderDispute[]     @relation("DisputeBuyer")
+  disputesResolved    OrderDispute[]     @relation("DisputeResolver")
+  productOffers       ProductOffer[]     @relation("OfferBuyer")
+  couponsOwned        Coupon[]           @relation("CouponBuyer")
+  couponRedemptions   CouponRedemption[]
+  groupBuyTeamsLed    GroupBuyTeam[]     @relation("GroupBuyLeader")
+  groupBuyMemberships GroupBuyMember[]
+
 }
 
 /**
@@ -877,6 +887,26 @@ model Business {
 
   deliveryQuotePackages DeliveryQuotePackage[]
 
+
+  // Seller performance (recomputed daily by /api/cron/seller-performance).
+  performanceLevel     SellerLevel @default(NEW)
+  performanceScore     Float?
+  onTimeDispatchRate   Float?
+  cancellationRate     Float?
+  disputeRate          Float?
+  completedOrders90d   Int         @default(0)
+  performanceUpdatedAt DateTime?
+  // Automated business verification (CAC lookup through a KYC provider).
+  cacNumber       String?
+  cacVerifiedName String?
+  cacVerifiedAt   DateTime?
+  kycProvider     String?
+  kycReference    String?
+  followers     StoreFollow[]
+  productOffers ProductOffer[]
+  coupons       Coupon[]
+  groupBuyDeals GroupBuyDeal[]
+
   @@index([status])
   @@index([verification])
   @@index([deletedAt])
@@ -994,6 +1024,15 @@ model Product {
    */
 
   productReviews ProductReview[]
+
+
+  // Item specifics (eBay-style name/value pairs, e.g. {"Brand":"Zara","Colour":"Black"}).
+  attributes Json?
+  condition  ProductCondition @default(NEW)
+  engagementDaily ProductEngagementDaily[]
+  offers          ProductOffer[]
+  coupons         Coupon[]
+  groupBuyDeals   GroupBuyDeal[]
 
   @@index([businessId])
   @@index([businessId, deletedAt])
@@ -1802,6 +1841,12 @@ model Order {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+
+  // Coupon / offer discounts applied at checkout (whole NGN).
+  discountTotal     Int                @default(0)
+  couponCode        String?
+  couponRedemptions CouponRedemption[]
+
   @@index([buyerId, createdAt])
   @@index([status, createdAt])
 }
@@ -1874,6 +1919,14 @@ model SellerOrder {
   updatedAt DateTime @updatedAt
 
   // One seller order per business within a parent order.
+
+  // Discount split for settlement: seller-funded discounts reduce the
+  // seller payout; platform-funded discounts are absorbed by ReMarket.
+  sellerFundedDiscount   Int           @default(0)
+  platformFundedDiscount Int           @default(0)
+  autoConfirmedAt        DateTime?
+  dispute                OrderDispute?
+
   @@unique([orderId, businessId])
   @@index([orderId])
   @@index([sellerId, status, createdAt])
@@ -2634,4 +2687,258 @@ model ProductReviewModerationLog {
 
   @@index([reviewId, createdAt])
   @@index([moderatorId, createdAt])
+}
+
+/**
+ * ============================================================
+ * GROWTH & TRUST RELEASE (December 2026)
+ * ============================================================
+ * Ranking signals, store follows, buyer disputes, item specifics,
+ * coupons, make-an-offer and group buying.
+ */
+
+enum ProductCondition {
+  NEW
+  FOREIGN_USED
+  USED_LIKE_NEW
+  USED_GOOD
+  USED_FAIR
+  REFURBISHED
+}
+
+enum SellerLevel {
+  NEW
+  BELOW_STANDARD
+  STANDARD
+  TRUSTED
+  TOP_RATED
+}
+
+// Daily per-product counters feeding search ranking ("Best Match").
+model ProductEngagementDaily {
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  day          DateTime @db.Date
+  views        Int      @default(0)
+  carts        Int      @default(0)
+  orders       Int      @default(0)
+  searchClicks Int      @default(0)
+
+  @@id([productId, day])
+  @@index([day])
+}
+
+model StoreFollow {
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@id([userId, businessId])
+  @@index([businessId, createdAt])
+}
+
+enum DisputeReason {
+  NOT_RECEIVED
+  NOT_AS_DESCRIBED
+  DAMAGED
+  WRONG_ITEM
+  MISSING_PARTS
+  OTHER
+}
+
+enum DisputeStatus {
+  OPEN
+  SELLER_RESPONDED
+  ESCALATED
+  RESOLVED_BUYER
+  RESOLVED_SELLER
+  CANCELLED
+}
+
+// A buyer's problem report on one seller order. While a dispute is open the
+// seller payout is held and the order is not auto-confirmed.
+model OrderDispute {
+  id                String        @id @default(cuid())
+  sellerOrderId     String        @unique
+  sellerOrder       SellerOrder   @relation(fields: [sellerOrderId], references: [id], onDelete: Cascade)
+  buyerId           String
+  buyer             User          @relation("DisputeBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  reason            DisputeReason
+  details           String
+  evidenceUrls      String[]      @default([])
+  status            DisputeStatus @default(OPEN)
+  sellerResponse    String?
+  sellerRespondedAt DateTime?
+  resolutionNote    String?
+  resolvedById      String?
+  resolvedBy        User?         @relation("DisputeResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@index([buyerId, createdAt])
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+enum CouponSource {
+  SELLER
+  OFFER
+  GROUP_BUY
+  LATE_DELIVERY
+  PLATFORM
+}
+
+// Discount codes. A coupon with businessId is seller-funded and only applies
+// to that seller's items; one without is platform-funded (ReMarket pays).
+model Coupon {
+  id            String       @id @default(cuid())
+  code          String       @unique
+  source        CouponSource @default(SELLER)
+  type          CouponType
+  // PERCENT: 1-90. FIXED: whole NGN.
+  value         Int
+  businessId    String?
+  business      Business?    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  productId     String?
+  product       Product?     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  // Personal coupons (accepted offers, group buys, late-delivery credit).
+  buyerId       String?
+  buyer         User?        @relation("CouponBuyer", fields: [buyerId], references: [id], onDelete: Cascade)
+  minSubtotal   Int?
+  maxDiscount   Int?
+  maxQuantity   Int?
+  startsAt      DateTime     @default(now())
+  endsAt        DateTime?
+  usageLimit    Int?
+  perBuyerLimit Int          @default(1)
+  usedCount     Int          @default(0)
+  isActive      Boolean      @default(true)
+  description   String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  redemptions CouponRedemption[]
+  offer       ProductOffer?
+  groupMember GroupBuyMember?
+
+  @@index([businessId, isActive])
+  @@index([buyerId, isActive])
+}
+
+model CouponRedemption {
+  id        String   @id @default(cuid())
+  couponId  String
+  coupon    Coupon   @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  buyerId   String
+  buyer     User     @relation(fields: [buyerId], references: [id], onDelete: Restrict)
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  discount  Int
+  // RESERVED while the order awaits payment; RELEASED if it expires unpaid.
+  status    String   @default("RESERVED")
+  createdAt DateTime @default(now())
+
+  @@unique([couponId, orderId])
+  @@index([buyerId, couponId])
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  COUNTERED
+  EXPIRED
+  WITHDRAWN
+}
+
+// "Make an offer": buyer proposes a price; an accepted offer issues a
+// personal, single-use coupon for that product.
+model ProductOffer {
+  id            String      @id @default(cuid())
+  productId     String
+  product       Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  businessId    String
+  business      Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  buyerId       String
+  buyer         User        @relation("OfferBuyer", fields: [buyerId], references: [id], onDelete: Cascade)
+  amount        Int
+  quantity      Int         @default(1)
+  message       String?
+  status        OfferStatus @default(PENDING)
+  counterAmount Int?
+  sellerNote    String?
+  couponId      String?     @unique
+  coupon        Coupon?     @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  expiresAt     DateTime
+  respondedAt   DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([businessId, status, createdAt])
+  @@index([buyerId, status, createdAt])
+  @@index([productId, status])
+}
+
+// "Buy together, pay less" (Pinduoduo-style team purchase).
+model GroupBuyDeal {
+  id              String    @id @default(cuid())
+  productId       String
+  product         Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  businessId      String
+  business        Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  groupPrice      Int
+  minParticipants Int       @default(2)
+  windowHours     Int       @default(24)
+  isActive        Boolean   @default(true)
+  endsAt          DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  teams GroupBuyTeam[]
+
+  @@index([productId, isActive])
+  @@index([businessId, isActive])
+}
+
+enum GroupBuyTeamStatus {
+  OPEN
+  COMPLETE
+  EXPIRED
+}
+
+model GroupBuyTeam {
+  id          String             @id @default(cuid())
+  dealId      String
+  deal        GroupBuyDeal       @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  leaderId    String
+  leader      User               @relation("GroupBuyLeader", fields: [leaderId], references: [id], onDelete: Cascade)
+  status      GroupBuyTeamStatus @default(OPEN)
+  expiresAt   DateTime
+  completedAt DateTime?
+  createdAt   DateTime           @default(now())
+
+  members GroupBuyMember[]
+
+  @@index([dealId, status])
+  @@index([status, expiresAt])
+}
+
+model GroupBuyMember {
+  teamId   String
+  team     GroupBuyTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  couponId String?      @unique
+  coupon   Coupon?      @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  joinedAt DateTime     @default(now())
+
+  @@id([teamId, userId])
+  @@index([userId])
 }

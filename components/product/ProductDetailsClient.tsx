@@ -1,20 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
+  ArrowRight,
   BadgeCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
   MapPin,
-  PackageCheck,
-  RefreshCw,
+  MessageCircle,
+  Phone,
   RotateCcw,
   ShieldCheck,
   Star,
+  Store,
+  Truck,
   X,
   ZoomIn,
   ZoomOut,
@@ -23,8 +25,16 @@ import {
 import AddToCartButton from "@/components/cart/AddToCartButton";
 import ProductReviewsPanel from "@/components/product/ProductReviewsPanel";
 import ProductDeliveryEstimate from "@/components/product/ProductDeliveryEstimate";
-import MobileBottomNav from "@/components/layout/MobileBottomNav";
-import SiteHeader from "@/components/layout/SiteHeader";
+import StorefrontShell from "@/components/layout/StorefrontShell";
+import ProductBuyerActions from "@/components/product/ProductBuyerActions";
+import { useProductViewTracking } from "@/components/product/useEngagement";
+import FollowStoreButton from "@/components/seller/FollowStoreButton";
+import SellerLevelBadge from "@/components/seller/SellerLevelBadge";
+import { optimizedImageUrl, optimizedSrcSet } from "@/lib/image-url";
+import { sellerPath } from "@/lib/seo";
+import { ProductRail } from "@/components/storefront/ProductCard";
+import { Breadcrumbs, ErrorState, StatusPill } from "@/components/storefront/ui";
+import type { StorefrontProduct } from "@/components/storefront/product-model";
 
 type ProductAvailability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 
@@ -58,6 +68,8 @@ type ProductDetails = {
   reviewCount: number;
   hasShippingMeasurements: boolean;
   isPurchaseReady: boolean;
+  condition: string;
+  specifics: Array<[string, string]>;
   category: ProductCategory;
   images: ProductImage[];
   seller: {
@@ -68,6 +80,7 @@ type ProductDetails = {
     imageUrl: string | null;
     verification: string;
     verified: boolean;
+    performanceLevel: string | null;
     location: { area: string; street?: string | null; address?: string | null } | null;
     publicContacts: PublicContact[];
   };
@@ -138,6 +151,10 @@ function safeProduct(value: unknown): ProductDetails | null {
     reviewCount: typeof value.reviewCount === "number" && Number.isSafeInteger(value.reviewCount) ? value.reviewCount : 0,
     hasShippingMeasurements: value.hasShippingMeasurements === true,
     isPurchaseReady: value.isPurchaseReady === true,
+    condition: typeof value.condition === "string" ? value.condition : "NEW",
+    specifics: isRecord(value.attributes)
+      ? Object.entries(value.attributes).filter((entry): entry is [string, string] => typeof entry[1] === "string").slice(0, 15)
+      : [],
     category,
     images,
     seller: {
@@ -148,10 +165,17 @@ function safeProduct(value: unknown): ProductDetails | null {
       imageUrl: typeof seller.imageUrl === "string" ? seller.imageUrl : null,
       verification: typeof seller.verification === "string" ? seller.verification : "UNVERIFIED",
       verified: seller.verified === true,
+      performanceLevel: typeof seller.performanceLevel === "string" ? seller.performanceLevel : null,
       location,
       publicContacts,
     },
   };
+}
+
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "R";
+  return words.length === 1 ? words[0].slice(0, 2).toUpperCase() : `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
 }
 
 function safeRelated(value: unknown): RelatedProduct[] {
@@ -177,17 +201,43 @@ function safeRelated(value: unknown): RelatedProduct[] {
 
 
 
-export default function ProductDetailsClient({ productId }: { productId: string }) {
-  const [product, setProduct] = useState<ProductDetails | null>(null);
+const CONDITION_TEXT: Record<string, string> = {
+  NEW: "Brand new",
+  FOREIGN_USED: "Foreign used (Tokunbo)",
+  USED_LIKE_NEW: "Used — like new",
+  USED_GOOD: "Used — good",
+  USED_FAIR: "Used — fair",
+  REFURBISHED: "Refurbished",
+};
+
+export default function ProductDetailsClient({
+  productId,
+  initialPayload,
+}: {
+  productId: string;
+  /** Server-rendered product payload; when present the first fetch is skipped. */
+  initialPayload?: unknown;
+}) {
+  const initialProduct = isRecord(initialPayload) ? safeProduct(initialPayload.product) : null;
+  const [product, setProduct] = useState<ProductDetails | null>(initialProduct);
   const [retryVersion, setRetryVersion] = useState(0);
-  const [related, setRelated] = useState<RelatedProduct[]>([]);
+  const [related, setRelated] = useState<RelatedProduct[]>(() =>
+    initialProduct && isRecord(initialPayload) ? safeRelated(initialPayload.relatedProducts) : [],
+  );
+  const skipInitialFetch = useRef(Boolean(initialProduct));
   const [selectedImage, setSelectedImage] = useState(0);
   const [isImageViewerOpen, setIsImageViewerOpen] = useState(false);
   const [imageZoom, setImageZoom] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialProduct);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    // The server already rendered this product; only refetch on retry.
+    if (skipInitialFetch.current && retryVersion === 0) {
+      skipInitialFetch.current = false;
+      return;
+    }
+    skipInitialFetch.current = false;
     const controller = new AbortController();
     async function load() {
       setLoading(true);
@@ -220,6 +270,8 @@ export default function ProductDetailsClient({ productId }: { productId: string 
     void load();
     return () => controller.abort();
   }, [productId, retryVersion]);
+
+  useProductViewTracking(product ? { id: product.id, name: product.name, price: product.price, imageUrl: product.imageUrl ?? product.images[0]?.url ?? null } : null);
 
   const images = useMemo(() => {
     if (!product) return [];
@@ -266,531 +318,420 @@ export default function ProductDetailsClient({ productId }: { productId: string 
     ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
     : null;
 
-  return (
-    <div className="rm-storefront min-h-dvh bg-[var(--rm-page)] pb-28 lg:pb-10">
-      <SiteHeader searchMode="PRODUCTS" />
-      <main id="main-content" className="rm-container py-4 sm:py-7 lg:py-8">
-        <Link
-          href="/shop"
-          className="rm-text-link mb-4 inline-flex min-h-9 items-center gap-2 text-xs sm:mb-6 sm:text-sm"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Back to products
-        </Link>
+  const categoryHref = product?.category
+    ? `/shop?${new URLSearchParams({ category: product.category.name, categoryId: product.category.id }).toString()}`
+    : "/shop";
+  const sellerHref = product ? sellerPath(product.seller.id, product.seller.name) : "/shop";
+  const relatedProducts = useMemo<StorefrontProduct[]>(
+    () =>
+      related.map((item) => ({
+        id: item.id,
+        name: item.name,
+        description: null,
+        price: item.price,
+        originalPrice: item.originalPrice !== null && item.price !== null && item.originalPrice > item.price ? item.originalPrice : null,
+        rating: null,
+        reviewCount: 0,
+        stockQuantity: item.stockQuantity,
+        // Related payload has no shipping flag, so the card links to details instead of quick-adding.
+        hasShippingMeasurements: false,
+        availability: item.availability,
+        imageUrl: item.imageUrl,
+        category: item.category?.name ?? null,
+        area: product?.seller.location?.area ?? null,
+        businessId: product?.seller.id ?? null,
+        businessName: product?.seller.name ?? null,
+        verified: product?.seller.verified ?? false,
+      })),
+    [related, product],
+  );
 
-        {loading ? (
-          <div
-            role="status"
-            aria-busy="true"
-            className="rm-panel flex min-h-[420px] items-center justify-center gap-3 text-sm text-[var(--rm-muted)]"
-          >
-            <RefreshCw className="h-5 w-5 animate-spin text-[var(--rm-coral)]" aria-hidden="true" />
-            Loading product details…
+  /* Keep the swipe track and the selected thumbnail in sync. */
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  function scrollToImage(index: number) {
+    const track = trackRef.current;
+    const count = images.length;
+    if (!track || count === 0) return;
+    const next = (index + count) % count;
+    track.scrollTo({ left: next * track.clientWidth, behavior: "smooth" });
+    setSelectedImage(next);
+  }
+  function handleTrackScroll() {
+    const track = trackRef.current;
+    if (!track || track.clientWidth === 0) return;
+    const index = Math.round(track.scrollLeft / track.clientWidth);
+    if (index !== selectedImage) setSelectedImage(index);
+  }
+
+  if (loading) {
+    return (
+      <StorefrontShell footer="compact">
+        <div className="rm2-pdp" role="status" aria-busy="true" aria-label="Loading product">
+          <span className="rm2-shimmer block aspect-square w-full rounded-[22px]" />
+          <div className="rm2-pdp-info">
+            <span className="rm2-shimmer block h-4 w-32 rounded-full" />
+            <span className="rm2-shimmer block h-8 w-[85%] rounded-xl" />
+            <span className="rm2-shimmer block h-5 w-48 rounded-lg" />
+            <span className="rm2-shimmer block h-10 w-40 rounded-xl" />
+            <span className="rm2-shimmer block h-[120px] w-full rounded-[20px]" />
+            <span className="rm2-shimmer block h-[96px] w-full rounded-[20px]" />
           </div>
-        ) : error || !product ? (
-          <section
-            className="rm-panel mx-auto flex min-h-[360px] max-w-2xl flex-col items-center justify-center px-6 py-12 text-center"
-            role="alert"
-          >
-            <PackageCheck className="h-10 w-10 text-[var(--rm-coral)]" aria-hidden="true" />
-            <h1 className="mt-4 text-xl font-extrabold text-[var(--rm-ink)]">Product unavailable</h1>
-            <p className="mt-2 max-w-md text-sm leading-6 text-[var(--rm-muted)]">
-              {error || "This product could not be found."}
-            </p>
-            <button
-              type="button"
-              onClick={() => setRetryVersion((version) => version + 1)}
-              className="rm-button rm-button-primary mt-5"
-            >
-              Try again
-            </button>
-            <Link href="/shop" className="rm-text-link mt-4">Browse products</Link>
-          </section>
-        ) : (
-          <>
-            {/* Product gallery and purchase information */}
-            <div className="grid min-w-0 items-start gap-5 sm:gap-7 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] lg:gap-9 xl:gap-12">
-              <section
-                className="min-w-0 lg:sticky lg:top-[calc(var(--rm-header-height)+1.25rem)] lg:self-start"
-                aria-label="Product images"
-              >
-                <div className="overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-white shadow-[var(--rm-shadow-card)] sm:rounded-3xl">
-                  <div className="relative aspect-square w-full overflow-hidden bg-white">
-                    {selected ? (
+        </div>
+      </StorefrontShell>
+    );
+  }
+
+  if (error || !product) {
+    return (
+      <StorefrontShell footer="compact">
+        <div className="rm2-medium mt-6">
+          <ErrorState
+            title="Product unavailable"
+            message={error || "This product could not be found."}
+            onRetry={() => setRetryVersion((version) => version + 1)}
+          />
+          <p className="mt-4 text-center"><Link href="/shop" className="rm2-link">Browse products <ArrowRight /></Link></p>
+        </div>
+      </StorefrontShell>
+    );
+  }
+
+  const outOfStock = product.availability === "UNAVAILABLE" || product.stockQuantity === 0;
+
+  return (
+    <div className="rm2-has-buybar">
+      <StorefrontShell footer="compact" stickyBar>
+        <div className="mb-3">
+          <Breadcrumbs
+            items={[
+              { label: "Home", href: "/" },
+              ...(product.category?.parent ? [{ label: product.category.parent.name, href: `/shop?${new URLSearchParams({ category: product.category.parent.name, categoryId: product.category.parent.id }).toString()}` }] : []),
+              ...(product.category ? [{ label: product.category.name, href: categoryHref }] : [{ label: "Shop", href: "/shop" }]),
+              { label: product.name },
+            ]}
+          />
+        </div>
+
+        <div className="rm2-pdp">
+          {/* ------------------------------------------------ gallery */}
+          <section className="rm2-pdp-media" aria-label="Product images">
+            <div className="rm2-gallery">
+              <div className="rm2-gallery-stage">
+                {images.length > 0 ? (
+                  <div ref={trackRef} className="rm2-gallery-track" onScroll={handleTrackScroll}>
+                    {images.map((image, index) => (
                       <button
+                        key={image.id}
                         type="button"
+                        className="rm2-gallery-slide"
                         onClick={() => {
+                          setSelectedImage(index);
                           setImageZoom(1);
                           setIsImageViewerOpen(true);
                         }}
-                        aria-label={`Open ${product.name} image in zoom viewer`}
-                        className="absolute inset-0 z-0 block h-full w-full cursor-zoom-in border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--rm-coral)]"
+                        aria-label={`Open image ${index + 1} of ${images.length} full screen`}
                       >
                         <img
-                          src={selected.url}
-                          alt={product.name}
+                          src={optimizedImageUrl(image.url, 900)}
+                          srcSet={optimizedSrcSet(image.url, 900)}
+                          alt={index === 0 ? product.name : ""}
+                          loading={index === 0 ? "eager" : "lazy"}
                           decoding="async"
-                          fetchPriority="high"
-                          className="block h-full w-full object-cover object-center"
+                          fetchPriority={index === 0 ? "high" : "auto"}
                         />
-                        <span className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-3 py-2 text-[10px] font-semibold text-white shadow sm:bottom-4 sm:left-4 sm:text-xs">
-                          <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
-                          Click to zoom
-                        </span>
                       </button>
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--rm-surface-muted)] text-[var(--rm-muted)]">
-                        <ImageIcon className="h-12 w-12" aria-hidden="true" />
-                        <span className="text-xs">No product image</span>
-                      </div>
-                    )}
-
-                    {images.length > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="Previous product image"
-                          onClick={() => setSelectedImage((current) => (current - 1 + images.length) % images.length)}
-                          className="absolute left-2.5 top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:left-4 sm:h-11 sm:w-11"
-                        >
-                          <ChevronLeft className="h-5 w-5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Next product image"
-                          onClick={() => setSelectedImage((current) => (current + 1) % images.length)}
-                          className="absolute right-2.5 top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-[var(--rm-border)] bg-white/95 text-[var(--rm-ink)] shadow-md transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)] sm:right-4 sm:h-11 sm:w-11"
-                        >
-                          <ChevronRight className="h-5 w-5" aria-hidden="true" />
-                        </button>
-                      </>
-                    )}
-
-                    {images.length > 1 && (
-                      <span className="absolute bottom-3 right-3 z-10 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-semibold text-white sm:bottom-4 sm:right-4">
-                        {selectedImage + 1} / {images.length}
-                      </span>
-                    )}
+                    ))}
                   </div>
+                ) : (
+                  <div className="rm2-gallery-empty"><ImageIcon aria-hidden="true" /></div>
+                )}
 
-                  {images.length > 1 && (
-                    <div
-                      className="flex gap-2 overflow-x-auto border-t border-[var(--rm-border)] bg-white p-2.5 sm:gap-3 sm:p-3"
-                      aria-label="Choose product image"
-                    >
-                      {images.map((image, index) => (
-                        <button
-                          key={image.id}
-                          type="button"
-                          onClick={() => setSelectedImage(index)}
-                          aria-label={`View product image ${index + 1}`}
-                          aria-pressed={selectedImage === index}
-                          className={`h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 bg-[var(--rm-surface-muted)] p-0 transition sm:h-[68px] sm:w-[68px] sm:rounded-xl ${selectedImage === index ? "border-[var(--rm-coral)]" : "border-transparent hover:border-[var(--rm-border-strong)]"}`}
-                        >
-                          <img
-                            src={image.url}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            className="block h-full w-full object-cover object-center"
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <p className="mt-2 text-center text-[10px] text-[var(--rm-muted)] sm:mt-3">
-                  Product images provided by the seller.
-                </p>
-              </section>
-
-              <div className="min-w-0 space-y-4 sm:space-y-5">
-                {/* Title, category, rating and availability */}
-                <section className="min-w-0">
-                  <div className="mb-3 flex flex-wrap items-center gap-2">
-                    {product.category && (
-                      <span className="rounded-full bg-[var(--rm-coral-soft)] px-3 py-1.5 text-[10px] font-bold text-[var(--rm-coral-dark)] sm:text-[11px]">
-                        {product.category.parent?.name ? `${product.category.parent.name} · ` : ""}
-                        {product.category.name}
-                      </span>
-                    )}
-                    {product.seller.verified && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--rm-green-bg)] px-3 py-1.5 text-[10px] font-bold text-[var(--rm-green)] sm:text-[11px]">
-                        <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        Verified business
-                      </span>
-                    )}
-                  </div>
-
-                  <h1 className="break-words text-[1.55rem] font-extrabold leading-[1.15] tracking-tight text-[var(--rm-ink)] sm:text-3xl lg:text-[2.15rem]">
-                    {product.name}
-                  </h1>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--rm-muted)]">
-                    {product.rating !== null && product.reviewCount > 0 ? (
-                      <a href="#product-reviews" className="inline-flex items-center gap-1.5 font-semibold text-[var(--rm-ink)] hover:text-[var(--rm-coral-dark)]">
-                        <Star className="h-4 w-4 fill-current text-amber-500" aria-hidden="true" />
-                        {product.rating.toFixed(1)}
-                        <span className="font-normal text-[var(--rm-muted)]">({product.reviewCount.toLocaleString("en-NG")} reviews)</span>
-                      </a>
-                    ) : (
-                      <span>Not yet reviewed</span>
-                    )}
-
-                    <span className="h-1 w-1 rounded-full bg-[var(--rm-border-strong)]" aria-hidden="true" />
-                    {product.stockQuantity === 0 ? (
-                      <span className="font-semibold text-[var(--rm-red)]">Out of stock</span>
-                    ) : product.stockQuantity === null ? (
-                      <span>Stock not tracked</span>
-                    ) : (
-                      <span className="font-semibold text-[var(--rm-green)]">
-                        {product.stockQuantity.toLocaleString("en-NG")} available
-                      </span>
-                    )}
-                  </div>
-                </section>
-
-                {/* Price and purchase controls */}
-                <section className="rounded-2xl border border-[var(--rm-border)] bg-white p-4 shadow-[var(--rm-shadow-card)] sm:p-5">
-                  <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-                    <p className="text-[1.7rem] font-black leading-none tracking-tight text-[var(--rm-coral-dark)] sm:text-3xl">
-                      {formatNaira(product.price)}
-                    </p>
-                    {discount !== null && product.originalPrice !== null && (
-                      <>
-                        <span className="text-sm text-[var(--rm-muted)] line-through">
-                          {formatNaira(product.originalPrice)}
-                        </span>
-                        <span className="rounded-md bg-[var(--rm-coral-soft)] px-2 py-1 text-[10px] font-extrabold text-[var(--rm-coral-dark)]">
-                          Save {discount}%
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <p className="mt-2 text-[10px] leading-5 text-[var(--rm-muted)] sm:text-xs">
-                    Current selling price. Any crossed-out price is shown for comparison only.
-                  </p>
-                  <div className="mt-4">
-                    <AddToCartButton
-                      productId={product.id}
-                      availability={product.availability}
-                      price={product.price}
-                      stockQuantity={product.stockQuantity}
-                      isPurchaseReady={product.isPurchaseReady}
-                      hasShippingMeasurements={product.hasShippingMeasurements}
-                    />
-                  </div>
-                </section>
-
-                {/* Honest delivery estimate: actual rates are generated at checkout. */}
-                <ProductDeliveryEstimate
-                  isPurchaseReady={product.isPurchaseReady}
-                  hasShippingMeasurements={product.hasShippingMeasurements}
-                />
-
-                {/* Store identity and admin-managed ReMarket contact numbers */}
-                <section className="rounded-2xl border border-[var(--rm-border)] bg-white p-4 shadow-[var(--rm-shadow-card)] sm:p-5">
-                  <div className="flex min-w-0 items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface-muted)]">
-                        {product.seller.imageUrl ? (
-                          <img src={product.seller.imageUrl} alt={`${product.seller.name} logo`} className="h-full w-full object-cover" />
-                        ) : (
-                          <ShieldCheck className="h-6 w-6 text-[var(--rm-coral)]" aria-hidden="true" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--rm-muted)]">Sold by</p>
-                        <Link
-                          href={`/seller/${encodeURIComponent(product.seller.id)}`}
-                          className="mt-0.5 block truncate text-sm font-extrabold text-[var(--rm-ink)] hover:text-[var(--rm-coral-dark)]"
-                        >
-                          {product.seller.name}
-                        </Link>
-                        <p className="mt-0.5 text-[10px] text-[var(--rm-muted)]">
-                          {product.seller.verified ? "Verified ReMarket business" : "ReMarket business"}
-                        </p>
-                      </div>
-                    </div>
-                    <Link
-                      href={`/seller/${encodeURIComponent(product.seller.id)}`}
-                      className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--rm-border)] px-3 text-[10px] font-bold text-[var(--rm-coral-dark)] transition hover:border-[var(--rm-coral)] hover:bg-[var(--rm-coral-soft)] sm:text-xs"
-                    >
-                      View store <ArrowLeft className="h-3.5 w-3.5 rotate-180" aria-hidden="true" />
-                    </Link>
-                  </div>
-
-                  {product.seller.location?.area && (
-                    <p className="mt-4 flex items-start gap-2 border-t border-[var(--rm-border)] pt-3 text-xs leading-5 text-[var(--rm-muted)]">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rm-coral)]" aria-hidden="true" />
-                      <span>
-                        {product.seller.location.area}
-                        {product.seller.location.street ? ` · ${product.seller.location.street}` : ""}
-                      </span>
-                    </p>
-                  )}
-
-                  {product.seller.publicContacts.length > 0 && (
-                    <div className="mt-4 border-t border-[var(--rm-border)] pt-3">
-                      <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--rm-muted)]">
-                        Official ReMarket contacts
-                      </p>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {product.seller.publicContacts.map((contact) => (
-                          <div key={contact.id} className="min-w-0 rounded-xl bg-[var(--rm-surface-muted)] p-3">
-                            <p className="truncate text-[10px] font-semibold text-[var(--rm-muted)]">{contact.label}</p>
-                            <a
-                              href={`tel:${contact.phone}`}
-                              className="mt-1 inline-flex min-h-8 items-center text-sm font-extrabold text-[var(--rm-coral-dark)] hover:underline"
-                            >
-                              {contact.phone}
-                            </a>
-                            {contact.whatsappEnabled && (
-                              <a
-                                href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mt-1 flex min-h-9 items-center justify-center rounded-lg bg-[var(--rm-green-bg)] px-3 text-[11px] font-bold text-[var(--rm-green)] hover:brightness-95"
-                              >
-                                Contact via WhatsApp
-                              </a>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
+                {discount !== null && <span className="rm2-gallery-badge">-{discount}%</span>}
+                {images.length > 1 && (
+                  <>
+                    <button type="button" className="rm2-gallery-nav" data-dir="prev" aria-label="Previous image" onClick={() => scrollToImage(selectedImage - 1)}>
+                      <ChevronLeft aria-hidden="true" />
+                    </button>
+                    <button type="button" className="rm2-gallery-nav" data-dir="next" aria-label="Next image" onClick={() => scrollToImage(selectedImage + 1)}>
+                      <ChevronRight aria-hidden="true" />
+                    </button>
+                    <span className="rm2-gallery-count">{selectedImage + 1}/{images.length}</span>
+                    <span className="rm2-gallery-dots" aria-hidden="true">
+                      {images.map((image, index) => <span key={image.id} data-active={index === selectedImage} />)}
+                    </span>
+                  </>
+                )}
               </div>
-            </div>
 
-            {/* Supporting product information: compact disclosures and readable copy. */}
-            <div className="mt-6 grid min-w-0 gap-4 lg:mt-9 lg:grid-cols-[minmax(250px,0.78fr)_minmax(0,1.22fr)]">
-              <details className="group min-w-0 overflow-hidden rounded-2xl border border-[var(--rm-border)] bg-white shadow-[var(--rm-shadow-card)]">
-                <summary className="flex min-h-[68px] cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 marker:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--rm-coral)] sm:px-5 [&::-webkit-details-marker]:hidden">
-                  <span className="min-w-0">
-                    <span className="block text-sm font-extrabold text-[var(--rm-ink)]">Package measurements</span>
-                    <span className="mt-1 block text-[10px] leading-4 text-[var(--rm-muted)]">Used to request accurate courier rates</span>
-                  </span>
-                  <ChevronDown className="h-5 w-5 shrink-0 text-[var(--rm-muted)] transition-transform group-open:rotate-180" aria-hidden="true" />
-                </summary>
-                <div className="border-t border-[var(--rm-border)] p-4 sm:p-5">
-                  <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
-                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Weight</dt>
-                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
-                        {product.shippingWeightKg !== null ? `${product.shippingWeightKg.toLocaleString("en-NG", { maximumFractionDigits: 2 })} kg` : "Not provided"}
-                      </dd>
-                    </div>
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
-                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Length</dt>
-                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
-                        {product.shippingLengthCm !== null ? `${product.shippingLengthCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}
-                      </dd>
-                    </div>
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
-                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Width</dt>
-                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
-                        {product.shippingWidthCm !== null ? `${product.shippingWidthCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}
-                      </dd>
-                    </div>
-                    <div className="rounded-xl bg-[var(--rm-surface-muted)] p-3">
-                      <dt className="text-[10px] font-medium text-[var(--rm-muted)]">Height</dt>
-                      <dd className="mt-1 break-words text-sm font-bold text-[var(--rm-ink)]">
-                        {product.shippingHeightCm !== null ? `${product.shippingHeightCm.toLocaleString("en-NG", { maximumFractionDigits: 2 })} cm` : "Not provided"}
-                      </dd>
-                    </div>
-                  </dl>
-                  {!product.hasShippingMeasurements && (
-                    <p className="mt-3 text-[11px] leading-5 text-[var(--rm-coral-dark)]">
-                      Complete package measurements are required before ReMarket can request courier rates.
-                    </p>
-                  )}
-                </div>
-              </details>
-
-              <section className="min-w-0 rounded-2xl border border-[var(--rm-border)] bg-white p-4 shadow-[var(--rm-shadow-card)] sm:p-5">
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--rm-coral-dark)]">Product information</p>
-                <h2 className="mt-1 text-base font-extrabold text-[var(--rm-ink)]">Description</h2>
-                <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-[var(--rm-muted)]">
-                  {product.description?.trim() || "The seller has not added a description for this product yet."}
-                </p>
-              </section>
-            </div>
-
-            <div id="product-reviews" className="scroll-mt-24">
-              <ProductReviewsPanel productId={product.id} />
-            </div>
-
-            {related.length > 0 && (
-              <section className="mt-9 sm:mt-12" aria-labelledby="related-products-heading">
-                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--rm-coral)] sm:text-xs">Keep exploring</p>
-                    <h2 id="related-products-heading" className="mt-1 text-lg font-extrabold text-[var(--rm-ink)] sm:text-xl">
-                      Related products
-                    </h2>
-                  </div>
-                  <Link href="/shop" className="rm-text-link text-xs sm:text-sm">View all products</Link>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-                  {related.map((item) => (
-                    <Link
-                      key={item.id}
-                      href={`/product/${encodeURIComponent(item.id)}`}
-                      className="group min-w-0 overflow-hidden rounded-xl border border-[var(--rm-border)] bg-white transition hover:-translate-y-0.5 hover:shadow-md sm:rounded-2xl"
+              {images.length > 1 && (
+                <div className="rm2-thumbs" aria-label="Choose image">
+                  {images.map((image, index) => (
+                    <button
+                      key={image.id}
+                      type="button"
+                      className="rm2-thumb"
+                      aria-pressed={selectedImage === index}
+                      aria-label={`Show image ${index + 1}`}
+                      onClick={() => scrollToImage(index)}
+                      onMouseEnter={() => scrollToImage(index)}
                     >
-                      <div className="relative aspect-square overflow-hidden bg-[var(--rm-surface-muted)]">
-                        {item.imageUrl ? (
-                          <img
-                            src={item.imageUrl}
-                            alt={item.name}
-                            loading="lazy"
-                            decoding="async"
-                            className="block h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.025]"
-                          />
-                        ) : (
-                          <div className="grid h-full w-full place-items-center text-[var(--rm-muted)]">
-                            <ImageIcon className="h-8 w-8" aria-hidden="true" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-2.5 sm:p-3">
-                        <p className="line-clamp-2 min-h-10 break-words text-[11px] font-bold leading-5 text-[var(--rm-ink)] group-hover:text-[var(--rm-coral-dark)] sm:text-xs">
-                          {item.name}
-                        </p>
-                        <p className="mt-2 text-xs font-extrabold text-[var(--rm-coral-dark)] sm:text-sm">
-                          {formatNaira(item.price)}
-                        </p>
-                      </div>
-                    </Link>
+                      <img src={optimizedImageUrl(image.url, 160)} alt="" loading="lazy" decoding="async" />
+                    </button>
                   ))}
                 </div>
-              </section>
-            )}
+              )}
+            </div>
+          </section>
 
-            {isImageViewerOpen && selected && (
-              <div
-                className="fixed inset-0 z-[120] flex items-center justify-center bg-black/95 p-3 sm:p-6"
-                onClick={() => setIsImageViewerOpen(false)}
-              >
-                <section
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label={`Zoomed product image: ${product.name}`}
-                  className="flex max-h-full w-full max-w-6xl flex-col gap-3"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-3 text-white">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold sm:text-base">{product.name}</p>
-                      <p className="mt-0.5 text-[10px] text-white/65 sm:text-xs">
-                        {images.length > 1 ? `Image ${selectedImage + 1} of ${images.length} · ` : ""}
-                        Use + / − to zoom, arrow keys to change image, or Esc to close.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      autoFocus
-                      onClick={() => setIsImageViewerOpen(false)}
-                      aria-label="Close image viewer"
-                      className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <X className="h-5 w-5" aria-hidden="true" />
-                    </button>
-                  </div>
+          {/* --------------------------------------------- info + buy */}
+          <div className="rm2-pdp-info">
+            <div className="rm2-pdp-tags">
+              {product.category && <StatusPill tone="brand">{product.category.name}</StatusPill>}
+              {product.seller.verified && <StatusPill tone="success"><BadgeCheck aria-hidden="true" />Verified seller</StatusPill>}
+              {outOfStock ? (
+                <StatusPill tone="danger">Out of stock</StatusPill>
+              ) : product.stockQuantity !== null && product.stockQuantity <= 5 ? (
+                <StatusPill tone="warning">Only {product.stockQuantity} left</StatusPill>
+              ) : product.availability === "AVAILABLE" ? (
+                <StatusPill tone="success">In stock</StatusPill>
+              ) : null}
+            </div>
 
-                  <div
-                    className="relative flex h-[78vh] min-h-0 w-full items-center justify-center overflow-auto overscroll-contain rounded-xl bg-black/30"
-                    onWheel={(event) => {
-                      event.preventDefault();
-                      setImageZoom((current) =>
-                        Math.max(1, Math.min(4, current + (event.deltaY < 0 ? 0.25 : -0.25))),
-                      );
-                    }}
-                  >
-                    <img
-                      src={selected.url}
-                      alt={`${product.name} enlarged`}
-                      draggable={false}
-                      decoding="async"
-                      className="block shrink-0 object-contain"
-                      style={{
-                        width: `${imageZoom * 100}%`,
-                        height: `${imageZoom * 78}vh`,
-                        maxWidth: "none",
-                        maxHeight: "none",
-                      }}
-                    />
+            <h1 className="rm2-pdp-title">{product.name}</h1>
 
-                    {images.length > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="Previous product image"
-                          onClick={() => {
-                            setSelectedImage((current) => (current - 1 + images.length) % images.length);
-                            setImageZoom(1);
-                          }}
-                          className="absolute left-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:left-4 sm:h-12 sm:w-12"
-                        >
-                          <ChevronLeft className="h-6 w-6" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Next product image"
-                          onClick={() => {
-                            setSelectedImage((current) => (current + 1) % images.length);
-                            setImageZoom(1);
-                          }}
-                          className="absolute right-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-4 sm:h-12 sm:w-12"
-                        >
-                          <ChevronRight className="h-6 w-6" aria-hidden="true" />
-                        </button>
-                      </>
-                    )}
-                  </div>
+            <div className="rm2-pdp-sub">
+              {product.rating !== null && product.reviewCount > 0 ? (
+                <a href="#product-reviews">
+                  <span className="rm2-stars" aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map((star) => <Star key={star} data-on={star <= Math.round(product.rating ?? 0)} />)}
+                  </span>
+                  {product.rating.toFixed(1)}
+                  <span className="font-medium text-[var(--rm2-muted)]">({product.reviewCount.toLocaleString("en-NG")})</span>
+                </a>
+              ) : (
+                <span>No reviews yet</span>
+              )}
+              {product.seller.location?.area && (
+                <span className="inline-flex items-center gap-1"><MapPin aria-hidden="true" />{product.seller.location.area}</span>
+              )}
+            </div>
 
-                  <div className="flex items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setImageZoom((current) => Math.max(1, current - 0.5))}
-                      disabled={imageZoom <= 1}
-                      aria-label="Zoom out"
-                      className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <ZoomOut className="h-5 w-5" aria-hidden="true" />
-                    </button>
-                    <span className="min-w-14 text-center text-xs font-semibold tabular-nums text-white">
-                      {Math.round(imageZoom * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setImageZoom((current) => Math.min(4, current + 0.5))}
-                      disabled={imageZoom >= 4}
-                      aria-label="Zoom in"
-                      className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <ZoomIn className="h-5 w-5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setImageZoom(1)}
-                      disabled={imageZoom === 1}
-                      aria-label="Reset image zoom"
-                      className="ml-1 inline-flex h-10 items-center gap-2 rounded-full bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                      Reset
-                    </button>
-                  </div>
-                </section>
+            <div className="rm2-price-block">
+              <span className="rm2-price-xl">{formatNaira(product.price)}</span>
+              {discount !== null && product.originalPrice !== null && (
+                <>
+                  <span className="rm2-price-was">{formatNaira(product.originalPrice)}</span>
+                  <span className="rm2-price-save">Save {formatNaira(product.originalPrice - (product.price ?? 0))}</span>
+                </>
+              )}
+            </div>
+
+            <div className="rm2-panel rm2-panel--pad">
+              <AddToCartButton
+                productId={product.id}
+                availability={product.availability}
+                price={product.price}
+                stockQuantity={product.stockQuantity}
+                isPurchaseReady={product.isPurchaseReady}
+                hasShippingMeasurements={product.hasShippingMeasurements}
+                showBuyBar
+                sellerHref={sellerHref}
+              />
+              <ProductBuyerActions productId={product.id} productName={product.name} price={product.price} availability={product.availability} />
+              <div className="rm2-trust-grid mt-4">
+                <span className="rm2-trust-item"><ShieldCheck aria-hidden="true" />Buyer Protection: seller paid after you confirm</span>
+                <span className="rm2-trust-item"><Truck aria-hidden="true" />Courier rates before you pay</span>
+                <span className="rm2-trust-item"><BadgeCheck aria-hidden="true" />{product.seller.verified ? "Verified business" : "Local business"}</span>
               </div>
-            )}
-          </>
+            </div>
+
+            {/* Seller */}
+            <section className="rm2-panel rm2-panel--pad" aria-label="Seller">
+              <div className="rm2-seller-row">
+                <span className="rm2-seller-logo">
+                  {product.seller.imageUrl ? <img src={product.seller.imageUrl} alt="" /> : initials(product.seller.name)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11.5px] font-semibold text-[var(--rm2-muted)]">Sold by</p>
+                  <Link href={sellerHref} className="rm2-seller-name">
+                    <span>{product.seller.name}</span>
+                    {product.seller.verified && <BadgeCheck aria-label="Verified" />}
+                  </Link>
+                  <div className="mt-1"><SellerLevelBadge level={product.seller.performanceLevel} /></div>
+                  {product.seller.location?.area && (
+                    <p className="rm2-seller-meta">
+                      {product.seller.location.area}
+                      {product.seller.location.street ? ` · ${product.seller.location.street}` : ""}
+                    </p>
+                  )}
+                </div>
+                <Link href={sellerHref} className="rm2-btn rm2-btn-ghost rm2-btn-sm">
+                  <Store className="h-4 w-4" aria-hidden="true" /> Visit store
+                </Link>
+              </div>
+              <div className="mt-3"><FollowStoreButton businessId={product.seller.id} /></div>
+
+              {product.seller.publicContacts.length > 0 && (
+                <>
+                  <div className="rm2-panel-sep" />
+                  <p className="mb-2 text-[12px] font-bold text-[var(--rm2-muted)]">Questions? Contact ReMarket</p>
+                  <div className="rm2-contact-grid">
+                    {product.seller.publicContacts.map((contact) => (
+                      <div key={contact.id} className="rm2-contact">
+                        <div className="min-w-0">
+                          <p className="rm2-contact-label truncate">{contact.label}</p>
+                          <a href={`tel:${contact.phone}`} className="rm2-contact-phone">{contact.phone}</a>
+                        </div>
+                        <div className="rm2-contact-actions">
+                          <a href={`tel:${contact.phone}`} className="rm2-icon-btn" aria-label={`Call ${contact.label}`}><Phone aria-hidden="true" /></a>
+                          {contact.whatsappEnabled && (
+                            <a
+                              href={`https://wa.me/${contact.phone.replace(/\D/g, "")}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rm2-icon-btn"
+                              style={{ background: "#e7f6ee", color: "var(--rm2-green)" }}
+                              aria-label={`WhatsApp ${contact.label}`}
+                            >
+                              <MessageCircle aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
+
+            <ProductDeliveryEstimate isPurchaseReady={product.isPurchaseReady} hasShippingMeasurements={product.hasShippingMeasurements} />
+          </div>
+        </div>
+
+        {/* --------------------------------------------- details */}
+        <div className="rm2-section">
+          {(product.specifics.length > 0 || product.condition !== "NEW") && (
+            <details className="rm2-disclosure" open>
+              <summary>Item specifics <ChevronDown aria-hidden="true" /></summary>
+              <div className="rm2-disclosure-body">
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+                  <div className="flex justify-between gap-3 border-b border-[var(--rm2-line)] pb-2">
+                    <dt className="text-[var(--rm2-muted)]">Condition</dt>
+                    <dd className="text-right font-semibold text-[var(--rm2-ink)]">{CONDITION_TEXT[product.condition] ?? "Brand new"}</dd>
+                  </div>
+                  {product.specifics.map(([name, text]) => (
+                    <div key={name} className="flex justify-between gap-3 border-b border-[var(--rm2-line)] pb-2">
+                      <dt className="text-[var(--rm2-muted)]">{name}</dt>
+                      <dd className="break-words text-right font-semibold text-[var(--rm2-ink)]">{text}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            </details>
+          )}
+          <details className="rm2-disclosure" open>
+            <summary>Description <ChevronDown aria-hidden="true" /></summary>
+            <div className="rm2-disclosure-body">
+              <p className="rm2-prose">{product.description?.trim() || "The seller hasn't added a description for this product yet."}</p>
+            </div>
+          </details>
+          <details className="rm2-disclosure">
+            <summary>
+              <span>
+                Package size &amp; weight
+                <span className="block text-[12px] font-medium text-[var(--rm2-muted)]">Used to get accurate courier rates</span>
+              </span>
+              <ChevronDown aria-hidden="true" />
+            </summary>
+            <div className="rm2-disclosure-body">
+              <dl className="rm2-kv">
+                {([
+                  ["Weight", product.shippingWeightKg, "kg"],
+                  ["Length", product.shippingLengthCm, "cm"],
+                  ["Width", product.shippingWidthCm, "cm"],
+                  ["Height", product.shippingHeightCm, "cm"],
+                ] as const).map(([label, value, unit]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value !== null ? `${value.toLocaleString("en-NG", { maximumFractionDigits: 2 })} ${unit}` : "Not provided"}</dd>
+                  </div>
+                ))}
+              </dl>
+              {!product.hasShippingMeasurements && (
+                <p className="mt-3 text-[12.5px] text-[var(--rm2-orange-700)]">Complete package measurements are required before ReMarket can request courier rates.</p>
+              )}
+            </div>
+          </details>
+        </div>
+
+        <div className="rm2-section">
+          <ProductReviewsPanel productId={product.id} />
+        </div>
+
+        {relatedProducts.length > 0 && (
+          <section className="rm2-section" aria-labelledby="related-heading">
+            <div className="rm2-section-head">
+              <div>
+                <h2 id="related-heading" className="rm2-section-title">You may also like</h2>
+                <p className="rm2-section-sub">More from {product.category?.name ?? "this category"}</p>
+              </div>
+              <Link href={categoryHref} className="rm2-pill-link">See all <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
+            </div>
+            <ProductRail products={relatedProducts} showQuickAdd={false} />
+          </section>
         )}
-      </main>
-      <MobileBottomNav />
+      </StorefrontShell>
+
+      {/* ------------------------------------------- full-screen viewer */}
+      {isImageViewerOpen && selected && (
+        <div className="rm2-viewer" role="dialog" aria-modal="true" aria-label={`Zoomed image: ${product.name}`}>
+          <div className="rm2-viewer-head">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold">{product.name}</p>
+              <p className="text-[11.5px] text-white/60">
+                {images.length > 1 ? `Image ${selectedImage + 1} of ${images.length} · ` : ""}Pinch, scroll or use + / − to zoom
+              </p>
+            </div>
+            <button type="button" autoFocus onClick={() => setIsImageViewerOpen(false)} aria-label="Close image viewer" className="rm2-viewer-btn">
+              <X aria-hidden="true" />
+            </button>
+          </div>
+
+          <div
+            className="rm2-viewer-stage"
+            onClick={(event) => { if (event.target === event.currentTarget) setIsImageViewerOpen(false); }}
+            onWheel={(event) => {
+              setImageZoom((current) => Math.max(1, Math.min(4, current + (event.deltaY < 0 ? 0.25 : -0.25))));
+            }}
+          >
+            <img
+              src={selected.url}
+              alt={`${product.name} enlarged`}
+              draggable={false}
+              decoding="async"
+              className="block shrink-0 object-contain"
+              style={{ width: `${imageZoom * 100}%`, height: `${imageZoom * 100}%`, maxWidth: "none", maxHeight: "none", transition: "width 200ms ease, height 200ms ease" }}
+            />
+            {images.length > 1 && (
+              <>
+                <button type="button" aria-label="Previous image" className="rm2-viewer-btn rm2-viewer-side" style={{ left: 12 }} onClick={() => { setSelectedImage((current) => (current - 1 + images.length) % images.length); setImageZoom(1); }}>
+                  <ChevronLeft aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Next image" className="rm2-viewer-btn rm2-viewer-side" style={{ right: 12 }} onClick={() => { setSelectedImage((current) => (current + 1) % images.length); setImageZoom(1); }}>
+                  <ChevronRight aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="rm2-viewer-foot">
+            <button type="button" className="rm2-viewer-btn" onClick={() => setImageZoom((current) => Math.max(1, current - 0.5))} disabled={imageZoom <= 1} aria-label="Zoom out"><ZoomOut aria-hidden="true" /></button>
+            <span className="min-w-14 text-center text-xs font-semibold tabular-nums">{Math.round(imageZoom * 100)}%</span>
+            <button type="button" className="rm2-viewer-btn" onClick={() => setImageZoom((current) => Math.min(4, current + 0.5))} disabled={imageZoom >= 4} aria-label="Zoom in"><ZoomIn aria-hidden="true" /></button>
+            <button type="button" className="rm2-viewer-btn" onClick={() => setImageZoom(1)} disabled={imageZoom === 1} aria-label="Reset zoom"><RotateCcw aria-hidden="true" /></button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

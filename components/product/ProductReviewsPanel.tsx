@@ -99,7 +99,7 @@ setOrderItemId(
     } catch (reportError) { setError(reportError instanceof Error ? reportError.message : "Unable to report this review."); }
   }
 
-  return <section id="product-reviews" className="mt-10 scroll-mt-24 rounded-3xl border border-[var(--rm-border)] bg-white p-4 sm:p-6" aria-labelledby="product-reviews-heading">
+  return <section id="product-reviews" className="rm2-panel rm2-panel--pad scroll-mt-32" aria-labelledby="product-reviews-heading">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
       <div><p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--rm-coral)]">Buyer feedback</p><h2 id="product-reviews-heading" className="mt-1 text-xl font-extrabold text-[var(--rm-ink)]">Product reviews</h2><p className="mt-1 text-xs leading-5 text-[var(--rm-muted)]">Reviews are available only from buyers with a delivered ReMarket purchase.</p></div>
       <div className="flex items-center gap-3 rounded-2xl bg-[var(--rm-surface-muted)] px-4 py-3"><span className="text-3xl font-black text-[var(--rm-coral-dark)]">{payload?.summary.rating ? payload.summary.rating.toFixed(1) : "—"}</span><div><Stars value={payload?.summary.rating ?? 0} size={14} /><p className="mt-1 text-[11px] text-[var(--rm-muted)]">{(payload?.summary.reviewCount ?? 0).toLocaleString("en-NG")} reviews</p></div></div>

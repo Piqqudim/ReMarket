@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { recordEngagementSafe } from "@/lib/engagement";
 import { requireBuyer } from "@/lib/buyer-auth";
 import { prisma } from "@/lib/prisma";
 
@@ -346,6 +347,8 @@ export async function POST(request: Request) {
         },
       ),
     );
+
+    recordEngagementSafe(productId, "carts");
 
     return NextResponse.json(
       {

@@ -165,6 +165,7 @@ export async function createSettlementAfterBuyerConfirmation(
       sellerId: true,
       sellerOrderCode: true,
       subtotal: true,
+      sellerFundedDiscount: true,
       status: true,
       completedAt: true,
       items: { select: { lineTotal: true } },
@@ -233,8 +234,16 @@ export async function createSettlementAfterBuyerConfirmation(
   }
 
   const grossSalesAmount = sellerOrder.subtotal;
-  const commissionAmount = calculateCommission(grossSalesAmount);
-  const netPayoutAmount = grossSalesAmount - commissionAmount;
+  // Seller-funded coupons/offers reduce what the seller earns. ReMarket's
+  // commission is charged on the discounted amount; platform-funded
+  // discounts are absorbed by ReMarket and never touch the seller payout.
+  const sellerDiscount = Math.min(
+    grossSalesAmount,
+    Math.max(0, Number.isSafeInteger(sellerOrder.sellerFundedDiscount) ? sellerOrder.sellerFundedDiscount : 0),
+  );
+  const commissionAmount = calculateCommission(grossSalesAmount - sellerDiscount);
+  const adjustmentAmount = -sellerDiscount;
+  const netPayoutAmount = grossSalesAmount + adjustmentAmount - commissionAmount;
 
   if (!Number.isSafeInteger(netPayoutAmount) || netPayoutAmount < 0) {
     throw new Error("Calculated seller payout amount is invalid.");
@@ -261,7 +270,7 @@ export async function createSettlementAfterBuyerConfirmation(
       grossSalesAmount,
       commissionRateBps: COMMISSION_RATE_BPS,
       commissionAmount,
-      adjustmentAmount: 0,
+      adjustmentAmount,
       netPayoutAmount,
       currency: sellerOrder.order.currency,
       status: settlementStatus,
@@ -286,7 +295,7 @@ export async function createSettlementAfterBuyerConfirmation(
         grossSalesAmount,
         commissionRateBps: COMMISSION_RATE_BPS,
         commissionAmount,
-        adjustmentAmount: 0,
+        adjustmentAmount,
         netPayoutAmount,
         status: settlementStatus,
         deliveryConfirmedAt: sellerOrder.completedAt.toISOString(),

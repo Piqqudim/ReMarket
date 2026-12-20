@@ -34,100 +34,37 @@ export default function CartSummary({
     subtotal > 0;
 
   return (
-    <aside className="rounded-2xl border border-[#EAE6DF] bg-white p-5 shadow-[0_4px_20px_rgba(23,32,42,0.035)]">
-      <h2 className="text-base font-extrabold text-[#17202A]">
-        Order summary
-      </h2>
+    <div>
+      <div className="rm2-summary-row"><span>Items</span><strong>{itemCount}</strong></div>
+      <div className="rm2-summary-row"><span>Subtotal</span><strong>{formatNaira(subtotal)}</strong></div>
+      <div className="rm2-summary-row"><span>Delivery</span><span className="font-semibold">Calculated at checkout</span></div>
 
-      <div className="mt-5 space-y-4">
-        <div className="flex items-center justify-between gap-3 text-xs text-[#756B61]">
-          <span>Items</span>
-
-          <span className="font-semibold text-[#17202A]">
-            {itemCount}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 text-xs text-[#756B61]">
-          <span>Subtotal</span>
-
-          <span className="font-bold text-[#17202A]">
-            {formatNaira(subtotal)}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 text-xs text-[#756B61]">
-          <span>Delivery fee</span>
-
-          <span className="font-semibold text-[#81766C]">
-            To be confirmed
-          </span>
-        </div>
-
-        <div className="border-t border-[#EAE6DF] pt-4">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-extrabold text-[#17202A]">
-              Subtotal
-            </span>
-
-            <span className="text-lg font-black text-[#9F2D18]">
-              {formatNaira(subtotal)}
-            </span>
-          </div>
-
-          <p className="mt-1 text-[10px] leading-5 text-[#91877E]">
-            The final order amount and any applicable delivery
-            charges must be confirmed before order placement.
-          </p>
-        </div>
+      <div className="rm2-summary-total">
+        <span>Total</span>
+        <strong>{formatNaira(subtotal)}</strong>
       </div>
+      <p className="mt-1 text-[12px] text-[var(--rm2-muted)]">Before delivery. You&apos;ll confirm the final amount before paying.</p>
 
       {unavailableCount > 0 && (
-        <div
-          role="alert"
-          className="mt-4 rounded-xl border border-[#F0D7B3] bg-[#FFF8EC] p-3 text-[11px] leading-5 text-[#796B5C]"
-        >
-          {unavailableCount}{" "}
-          {unavailableCount === 1
-            ? "product is"
-            : "products are"}{" "}
-          not ready for checkout. Remove or correct them first.
-        </div>
+        <p role="alert" className="rm2-notice mt-4" data-tone="warning">
+          {unavailableCount} {unavailableCount === 1 ? "product isn't" : "products aren't"} ready for checkout. Remove {unavailableCount === 1 ? "it" : "them"} to continue.
+        </p>
       )}
 
       {canCheckout ? (
-        <Link
-          href="/checkout"
-          className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5A36] px-4 py-3 text-xs font-extrabold text-white transition hover:bg-[#E94E2C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36] focus-visible:ring-offset-2"
-        >
-          Continue to checkout
-
-          <ArrowRight className="h-4 w-4" />
+        <Link href="/checkout" className="rm2-btn rm2-btn-primary rm2-btn-lg rm2-btn-block mt-5">
+          Checkout <ArrowRight className="h-4 w-4" />
         </Link>
       ) : (
-        <button
-          type="button"
-          disabled
-          className="mt-5 flex min-h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-[#EAE6DF] px-4 py-3 text-xs font-extrabold text-[#91877E]"
-        >
+        <button type="button" disabled className="rm2-btn rm2-btn-ghost rm2-btn-lg rm2-btn-block mt-5">
           <ShoppingBag className="h-4 w-4" />
-
-          {itemCount === 0
-            ? "Your cart is empty"
-            : unavailableCount > 0
-              ? "Resolve unavailable products"
-              : "Review your cart"}
+          {itemCount === 0 ? "Your cart is empty" : unavailableCount > 0 ? "Resolve unavailable products" : "Review your cart"}
         </button>
       )}
 
-      <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#FCFAF6] p-3">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2D18]" />
-
-        <p className="text-[10px] leading-5 text-[#756B61]">
-          Product availability, stock and prices will be
-          checked again before your order is created.
-        </p>
-      </div>
-    </aside>
+      <p className="mt-3 flex items-center justify-center gap-1.5 text-[12px] text-[var(--rm2-muted)]">
+        <ShieldCheck className="h-4 w-4 text-[var(--rm2-green)]" /> Secure checkout with Paystack
+      </p>
+    </div>
   );
 }

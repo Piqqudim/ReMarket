@@ -7,6 +7,7 @@ import {
   SellerOrderStatus,
 } from "@prisma/client";
 
+import { releaseCouponRedemptions } from "@/lib/coupons";
 import { confirmPaystackPayment } from "@/lib/paystack-payment-confirmation";
 import { createNotification } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
@@ -206,6 +207,9 @@ async function expireOneCheckout(orderId: string, now: Date): Promise<ExpiryResu
         if (orderUpdate.count !== 1) {
           throw new Error("The parent order changed while the expired checkout was being released.");
         }
+
+        // Give back any coupon / offer / group-buy code reserved by this order.
+        await releaseCouponRedemptions(tx, order.id);
 
         return {
           kind: "EXPIRED",

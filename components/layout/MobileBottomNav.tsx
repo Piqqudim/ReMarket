@@ -15,9 +15,22 @@ function parseAccountRole(value: unknown): AccountRole | null {
 }
 
 /* The public tab bar is hidden inside seller/admin workspaces and auth screens. */
+/* Seller workspace routes. Anything else under /seller/<id> is a public storefront and keeps the tab bar. */
+const SELLER_WORKSPACE_SEGMENTS = new Set([
+  "login", "signup", "orders", "insights", "claims", "payout-settings", "product-slots",
+  "profile", "reviews", "sales-documents",
+]);
+
 function shouldHidePublicNavigation(pathname: string): boolean {
-  const hiddenPrefixes = ["/admin", "/seller", "/buyer/login", "/buyer/signup", "/checkout"];
-  return hiddenPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  // Product pages show their own buy bar in the same thumb zone.
+  const hiddenPrefixes = ["/admin", "/buyer/login", "/buyer/signup", "/checkout", "/product"];
+  if (hiddenPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return true;
+  if (pathname === "/seller") return true;
+  if (pathname.startsWith("/seller/")) {
+    const segment = pathname.split("/")[2] ?? "";
+    return SELLER_WORKSPACE_SEGMENTS.has(segment);
+  }
+  return false;
 }
 
 function startsWithAny(pathname: string, prefixes: string[]) {

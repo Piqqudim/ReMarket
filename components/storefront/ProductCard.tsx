@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import Link from "next/link";
 import { BadgeCheck, Check, Heart, MapPin, Package, Plus, Star } from "lucide-react";
 
@@ -14,12 +14,9 @@ import {
 } from "./product-model";
 import { showToast } from "./Toaster";
 import { useScrollFocus } from "./useScrollFocus";
-import {
-  SAVED_PRODUCTS_CHANGED_EVENT,
-  isProductSaved,
-  removeSavedProduct,
-  saveProduct,
-} from "@/lib/saved";
+import { toggleSavedProduct, useSavedProduct } from "./saved-products";
+import { productPath } from "@/lib/seo";
+import { optimizedImageUrl, optimizedSrcSet } from "@/lib/image-url";
 
 /* -------------------------------------------------------------------------- */
 /* Compact, high-density product card                                          */
@@ -32,26 +29,19 @@ type ProductCardProps = {
   product: StorefrontProduct;
   /** Eager-load the first row so the page paints real images fast. */
   priority?: boolean;
+  /**
+   * Set false when the feed can't tell whether checkout is ready (saved items,
+   * related products): the card then links to the product page instead of
+   * showing a quick-add button or a guessed "delivery pending" note.
+   */
+  showQuickAdd?: boolean;
 };
 
-function useSavedState(productId: string) {
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    const sync = () => setSaved(isProductSaved(productId));
-    sync();
-    window.addEventListener(SAVED_PRODUCTS_CHANGED_EVENT, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(SAVED_PRODUCTS_CHANGED_EVENT, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, [productId]);
-
-  return saved;
+function currentPath() {
+  return typeof window === "undefined" ? "/" : `${window.location.pathname}${window.location.search}`;
 }
 
-function ProductCardImpl({ product, priority = false }: ProductCardProps) {
+function ProductCardImpl({ product, priority = false, showQuickAdd = true }: ProductCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
   useScrollFocus(cardRef);
 
@@ -59,12 +49,12 @@ function ProductCardImpl({ product, priority = false }: ProductCardProps) {
     product.imageUrl ? "loading" : "error",
   );
   const [cartState, setCartState] = useState<"idle" | "adding" | "added">("idle");
-  const saved = useSavedState(product.id);
+  const { saved, busy: saving } = useSavedProduct(product.id);
 
-  const canAdd = canAddProductToCart(product);
+  const canAdd = showQuickAdd && canAddProductToCart(product);
   const soldOut = isProductOutOfStock(product);
   const discount = getDiscountPercentage(product);
-  const href = `/product/${encodeURIComponent(product.id)}`;
+  const href = productPath(product.id, product.name);
   const lowStock =
     !soldOut &&
     product.availability === "AVAILABLE" &&
@@ -90,29 +80,29 @@ function ProductCardImpl({ product, priority = false }: ProductCardProps) {
       message: result.message,
       action:
         result.status === 401
-          ? { label: "Sign in", href: `/buyer/login?callbackUrl=${encodeURIComponent(href)}` }
+          ? { label: "Sign in", href: `/buyer/login?callbackUrl=${encodeURIComponent(currentPath())}` }
           : undefined,
     });
   }
 
-  function toggleSaved() {
-    if (saved) {
-      removeSavedProduct(product.id);
-      showToast({ message: "Removed from saved" });
-    } else {
-      saveProduct({
-        id: product.id,
-        name: product.name,
-        area: product.area,
-        category: product.category,
-        price: product.price,
-        availability: product.availability,
-        imageUrl: product.imageUrl,
-        ...(product.businessId ? { businessId: product.businessId } : {}),
-        ...(product.businessName ? { businessName: product.businessName } : {}),
-      });
-      showToast({ kind: "success", message: "Saved for later", action: { label: "Saved", href: "/saved" } });
+  async function toggleSaved() {
+    const result = await toggleSavedProduct(product.id);
+    if (result.ok) {
+      showToast(
+        result.saved
+          ? { kind: "success", message: "Saved for later", action: { label: "View saved", href: "/saved" } }
+          : { message: "Removed from saved" },
+      );
+      return;
     }
+    showToast({
+      kind: "error",
+      message: result.message,
+      action:
+        result.status === 401
+          ? { label: "Sign in", href: `/buyer/login?callbackUrl=${encodeURIComponent(currentPath())}` }
+          : undefined,
+    });
   }
 
   return (
@@ -123,7 +113,8 @@ function ProductCardImpl({ product, priority = false }: ProductCardProps) {
             // Plain <img>: images come from Cloudinary/seller URLs that are not in
             // next.config images.remotePatterns, and we want native lazy-loading.
             <img
-              src={product.imageUrl}
+              src={optimizedImageUrl(product.imageUrl, 320)}
+              srcSet={optimizedSrcSet(product.imageUrl, 320)}
               alt=""
               loading={priority ? "eager" : "lazy"}
               decoding="async"
@@ -144,8 +135,9 @@ function ProductCardImpl({ product, priority = false }: ProductCardProps) {
 
         <button
           type="button"
-          onClick={toggleSaved}
+          onClick={() => void toggleSaved()}
           aria-pressed={saved}
+          aria-busy={saving || undefined}
           aria-label={saved ? `Remove ${product.name} from saved` : `Save ${product.name}`}
           className="rm2-save"
         >
@@ -208,7 +200,7 @@ function ProductCardImpl({ product, priority = false }: ProductCardProps) {
 
         {lowStock ? (
           <p className="rm2-note rm2-note-warn">Only {product.stockQuantity} left</p>
-        ) : !canAdd && !soldOut ? (
+        ) : showQuickAdd && !canAdd && !soldOut ? (
           <p className="rm2-note">
             {product.price === null
               ? "Check price"
@@ -243,17 +235,19 @@ export function ProductGrid({
   skeletonCount = 14,
   priorityCount = 7,
   className = "",
+  showQuickAdd = true,
 }: {
   products: StorefrontProduct[];
   loading?: boolean;
   skeletonCount?: number;
   priorityCount?: number;
   className?: string;
+  showQuickAdd?: boolean;
 }) {
   return (
     <div className={`rm2-grid ${className}`}>
       {products.map((product, index) => (
-        <ProductCard key={product.id} product={product} priority={index < priorityCount} />
+        <ProductCard key={product.id} product={product} priority={index < priorityCount} showQuickAdd={showQuickAdd} />
       ))}
       {loading &&
         Array.from({ length: skeletonCount }).map((_, index) => (
@@ -264,12 +258,12 @@ export function ProductGrid({
 }
 
 /** Horizontal, snap-scrolling product rail (deals, sponsored, etc.). */
-export function ProductRail({ products }: { products: StorefrontProduct[] }) {
+export function ProductRail({ products, showQuickAdd = true }: { products: StorefrontProduct[]; showQuickAdd?: boolean }) {
   return (
     <div className="rm2-rail" role="list">
       {products.map((product) => (
         <div role="listitem" key={product.id} className="rm2-rail-item">
-          <ProductCard product={product} />
+          <ProductCard product={product} showQuickAdd={showQuickAdd} />
         </div>
       ))}
     </div>

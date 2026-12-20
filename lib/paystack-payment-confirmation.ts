@@ -4,6 +4,8 @@ import {
   Prisma,
 } from "@prisma/client";
 
+import { recordOrderEngagement } from "@/lib/engagement";
+import { confirmCouponRedemptions } from "@/lib/coupons";
 import { createNotification } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 import { verifyPaystackTransaction } from "@/lib/paystack";
@@ -581,6 +583,13 @@ export async function confirmPaystackPayment(
       // Invoice email/storage failures must never roll back an already verified payment.
       console.error("REMARKET_INVOICE_GENERATION_ERROR:", invoiceError);
     });
+    if (outcome.newlyConfirmed) {
+      // Ranking signal + coupon bookkeeping; never blocks the payment response.
+      await recordOrderEngagement(outcome.orderId);
+      await confirmCouponRedemptions(outcome.orderId).catch((couponError) => {
+        console.error("COUPON_REDEMPTION_CONFIRM_ERROR:", couponError);
+      });
+    }
   }
 
   return {

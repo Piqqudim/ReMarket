@@ -11,7 +11,6 @@ import {
   Flame,
   MapPin,
   Package,
-  Share2,
   ShieldCheck,
   Sparkles,
   Store,
@@ -22,6 +21,8 @@ import SiteHeader from "@/components/layout/SiteHeader";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 import HomeCartSidebar from "@/components/cart/HomeCartSideBar";
 import Toaster from "@/components/storefront/Toaster";
+import SiteFooter from "@/components/layout/SiteFooter";
+import RecentlyViewedRail from "@/components/storefront/RecentlyViewedRail";
 import {
   ProductGrid,
   ProductRail,
@@ -39,6 +40,7 @@ import {
   type ApiCategory,
   type ReMarketCategory,
 } from "@/lib/categories";
+import { categoryPath, productPath, slugify } from "@/lib/seo";
 
 /* ========================================================================== */
 /* Types & parsing                                                             */
@@ -156,8 +158,8 @@ function parseHomeCategories(value: unknown): HomeCategoryNode[] {
 }
 
 function getCategoryHref(category: { id: string; name: string }): string {
-  const params = new URLSearchParams({ type: "product", categoryId: category.id, category: category.name });
-  return `/search?${params.toString()}`;
+  // Crawlable, server-rendered category landing page (see app/c/[category]).
+  return categoryPath(slugify(category.name) || category.id);
 }
 
 /* ========================================================================== */
@@ -350,7 +352,7 @@ function ProductMosaic({ products }: { products: StorefrontProduct[] }) {
       {picks.map((product, index) => (
         <Link
           key={product.id}
-          href={`/product/${encodeURIComponent(product.id)}`}
+          href={productPath(product.id, product.name)}
           className="rm2-mosaic-tile"
           style={{ animationDelay: `${index * 90}ms` }}
           prefetch={false}
@@ -425,7 +427,6 @@ export default function HomePage() {
   const [activeCampaigns, setActiveCampaigns] = useState<ActiveCampaignBanner[]>([]);
   const [categories, setCategories] = useState<HomeCategoryNode[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
-  const [shareFeedback, setShareFeedback] = useState("");
   const [showBackToTop, setShowBackToTop] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -563,36 +564,7 @@ export default function HomePage() {
       .map((item) => item.product);
   }, [feed.products, homepageSections]);
 
-  async function handleShareReMarket() {
-    const shareUrl = "https://remarket.com.ng";
-    const shareData = {
-      title: "ReMarket — Find it nearby",
-      text: "Discover products available around you on ReMarket.",
-      url: shareUrl,
-    };
-    setShareFeedback("");
 
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share(shareData);
-        setShareFeedback("Thanks for sharing ReMarket.");
-        return;
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") return;
-      }
-    }
-
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(shareUrl);
-        setShareFeedback("ReMarket link copied. Share it with someone.");
-        return;
-      }
-    } catch (error) {
-      console.error("Unable to copy ReMarket link:", error);
-    }
-    setShareFeedback(`Copy this website address to share: ${shareUrl}`);
-  }
 
   const feedEmpty = feed.initialised && !feed.loading && !feed.failed && feed.products.length === 0;
   const reachedPageCap = feed.page >= MAX_FEED_PAGES && feed.hasMore;
@@ -690,6 +662,8 @@ export default function HomePage() {
           ))}
 
           {/* ---------------------------------------- Infinite product feed */}
+          <RecentlyViewedRail />
+
           <section id="just-for-you" className="rm2-section scroll-mt-32" aria-labelledby="feed-heading">
             <SectionHeading
               id="feed-heading"
@@ -753,35 +727,7 @@ export default function HomePage() {
             </Link>
           </section>
 
-          {/* ----------------------------------------------------------- Footer */}
-          <footer className="rm2-footer">
-            <div className="rm2-footer-brand">
-              <p className="text-base font-extrabold tracking-tight text-[#9F2D18]">ReMarket</p>
-              <p>Find it nearby.</p>
-              <button type="button" onClick={() => void handleShareReMarket()} className="rm2-pill-link mt-3">
-                <Share2 className="h-3.5 w-3.5" aria-hidden="true" /> Share ReMarket
-              </button>
-              {shareFeedback && <p role="status" className="mt-2 text-xs text-[#667085]">{shareFeedback}</p>}
-            </div>
-            <nav aria-label="Shop" className="rm2-footer-col">
-              <p>Shop</p>
-              <Link href="/shop">All products</Link>
-              <Link href="/near-me">Near me</Link>
-              <Link href="/services">Services</Link>
-              <Link href="/request">Request a product</Link>
-            </nav>
-            <nav aria-label="Account" className="rm2-footer-col">
-              <p>Account</p>
-              <Link href="/orders">My orders</Link>
-              <Link href="/saved">Saved</Link>
-              <Link href="/profile">Profile</Link>
-            </nav>
-            <nav aria-label="Sell" className="rm2-footer-col">
-              <p>Sell</p>
-              <Link href="/seller/signup">Become a seller</Link>
-              <Link href="/seller/login">Seller login</Link>
-            </nav>
-          </footer>
+          <SiteFooter />
         </div>
       </main>
 

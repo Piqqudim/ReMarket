@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getPasswordPolicyError, getPasswordRequirements } from "@/lib/password-policy";
 import {
-  ArrowLeft,
   ArrowRight,
   CircleAlert,
   Eye,
@@ -13,9 +12,10 @@ import {
   LoaderCircle,
   LockKeyhole,
   Mail,
-  Store,
   UserRound,
 } from "lucide-react";
+
+import AuthLayout from "@/components/storefront/AuthLayout";
 
 function getSignupError(data: unknown, fallback: string): string {
   if (
@@ -132,47 +132,18 @@ export default function BuyerSignup() {
   }
 
   return (
-    <main className="rm-storefront flex min-h-dvh flex-col">
-      <header className="border-b border-[var(--rm-border)] bg-white">
-        <div className="rm-container flex min-h-[64px] items-center justify-between gap-4">
-          <Link href="/" className="rm-brand" aria-label="ReMarket home">
-            <span className="rm-brand-mark" aria-hidden="true">
-              <Store className="h-[18px] w-[18px]" strokeWidth={2} />
-            </span>
-            <span>
-              Re<span className="text-[var(--rm-coral)]">Market</span>
-            </span>
-          </Link>
-
-          <Link href="/" className="rm-text-link">
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Back to home</span>
-          </Link>
-        </div>
-      </header>
-
-      <section className="flex flex-1 items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
-        <div className="w-full max-w-[500px]">
-          <div
-            className="rm-panel overflow-hidden"
-            style={{ boxShadow: "var(--rm-shadow-card)" }}
-          >
-            <div className="border-b border-[var(--rm-border)] px-5 py-6 sm:px-8 sm:py-7">
-              <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-[var(--rm-coral-dark)]">
-                Buyer account
-              </p>
-              <h1 className="text-[25px] font-bold leading-tight tracking-[-0.035em] text-[var(--rm-ink)] sm:text-[29px]">
-                Create your account
-              </h1>
-              <p className="mt-2 text-sm leading-6 text-[var(--rm-muted)]">
-                Create a free buyer account to leave ratings and reviews.
-              </p>
+    <AuthLayout asideTitle="Join thousands of shoppers finding it nearby." asideBody="Create a free buyer account to check out, track orders, save products and review the businesses you buy from.">
+          <div className="rm2-auth-card">
+            <div className="mb-6">
+              <p className="rm2-eyebrow">Buyer account</p>
+              <h1 className="rm2-auth-title">Create your account</h1>
+              <p className="rm2-auth-sub">It&apos;s free and takes less than a minute.</p>
             </div>
 
-            <div className="px-5 py-6 sm:px-8 sm:py-8">
+            <div>
               <form onSubmit={submit} aria-busy={loading} className="space-y-5">
                 <div>
-                  <label htmlFor="name" className="rm-field-label">
+                  <label htmlFor="name" className="rm2-label mb-1.5 block">
                     Your name
                   </label>
                   <div className="relative">
@@ -195,13 +166,13 @@ export default function BuyerSignup() {
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
-                      className="rm-input h-12 pl-11 pr-3 disabled:cursor-not-allowed disabled:bg-[var(--rm-surface-muted)]"
+                      className="rm2-input" style={{ paddingLeft: 42, paddingRight: 14 }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="email" className="rm-field-label">
+                  <label htmlFor="email" className="rm2-label mb-1.5 block">
                     Email address
                   </label>
                   <div className="relative">
@@ -226,7 +197,7 @@ export default function BuyerSignup() {
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
-                      className="rm-input h-12 pl-11 pr-3 disabled:cursor-not-allowed disabled:bg-[var(--rm-surface-muted)]"
+                      className="rm2-input" style={{ paddingLeft: 42, paddingRight: 14 }}
                     />
                   </div>
                   <p className="mt-1.5 text-[11px] leading-5 text-[var(--rm-muted)]">
@@ -235,7 +206,7 @@ export default function BuyerSignup() {
                 </div>
 
                 <div>
-                  <label htmlFor="password" className="rm-field-label">
+                  <label htmlFor="password" className="rm2-label mb-1.5 block">
                     Password
                   </label>
                   <div className="relative">
@@ -258,7 +229,7 @@ export default function BuyerSignup() {
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
-                      className="rm-input h-12 pl-11 pr-12 disabled:cursor-not-allowed disabled:bg-[var(--rm-surface-muted)]"
+                      className="rm2-input" style={{ paddingLeft: 42, paddingRight: 48 }}
                     />
                     <button
                       type="button"
@@ -285,7 +256,7 @@ export default function BuyerSignup() {
                 </div>
 
                 <div>
-                  <label htmlFor="confirmPassword" className="rm-field-label">
+                  <label htmlFor="confirmPassword" className="rm2-label mb-1.5 block">
                     Confirm password
                   </label>
                   <div className="relative">
@@ -308,7 +279,7 @@ export default function BuyerSignup() {
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
-                      className="rm-input h-12 pl-11 pr-12 disabled:cursor-not-allowed disabled:bg-[var(--rm-surface-muted)]"
+                      className="rm2-input" style={{ paddingLeft: 42, paddingRight: 48 }}
                     />
                     <button
                       type="button"
@@ -337,7 +308,7 @@ export default function BuyerSignup() {
                   <div
                     role="alert"
                     aria-live="polite"
-                    className="flex items-start gap-2.5 rounded-[var(--rm-radius-md)] border border-[#fecaca] bg-[var(--rm-red-bg)] px-3.5 py-3 text-sm text-[var(--rm-red)]"
+                    className="rm2-notice" data-tone="error"
                   >
                     <CircleAlert
                       aria-hidden="true"
@@ -350,7 +321,7 @@ export default function BuyerSignup() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="rm-button rm-button-primary min-h-12 w-full disabled:cursor-not-allowed disabled:opacity-60"
+                  className="rm2-btn rm2-btn-primary rm2-btn-lg rm2-btn-block"
                 >
                   {loading ? (
                     <>
@@ -373,7 +344,7 @@ export default function BuyerSignup() {
                 Already have a buyer account?{" "}
                 <Link
                   href="/buyer/login"
-                  className="font-bold text-[var(--rm-coral-dark)] underline-offset-4 hover:text-[var(--rm-coral)] hover:underline"
+                  className="font-bold text-[var(--rm2-orange-700)] underline-offset-4 hover:text-[var(--rm-coral)] hover:underline"
                 >
                   Log in
                 </Link>
@@ -381,11 +352,6 @@ export default function BuyerSignup() {
             </div>
           </div>
 
-          <p className="mt-5 text-center text-xs text-[var(--rm-muted)]">
-            Powered by your local marketplace
-          </p>
-        </div>
-      </section>
-    </main>
+    </AuthLayout>
   );
 }

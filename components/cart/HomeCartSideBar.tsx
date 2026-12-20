@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { CART_OPEN_EVENT } from "@/components/storefront/product-model";
+import { productPath } from "@/lib/seo";
 
 type CartItem = {
   id: string;
@@ -458,7 +459,7 @@ export default function HomeCartSidebar() {
                     className="flex gap-3 border-b border-[#F0ECE7] pb-3.5 last:border-0 last:pb-0"
                   >
                     <Link
-                      href={`/product/${encodeURIComponent(item.productId)}`}
+                      href={productPath(item.productId, item.name)}
                       aria-label={`View ${item.name}`}
                       className="h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg bg-[#FCFAF6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A36]"
                     >
@@ -478,7 +479,7 @@ export default function HomeCartSidebar() {
 
                     <div className="min-w-0 flex-1">
                       <Link
-                        href={`/product/${encodeURIComponent(item.productId)}`}
+                        href={productPath(item.productId, item.name)}
                         className="line-clamp-2 text-xs font-semibold leading-[1.4] text-[#26313B] transition hover:text-[#9F2D18] focus-visible:outline-none focus-visible:underline"
                       >
                         {item.name}

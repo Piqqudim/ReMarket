@@ -4,6 +4,7 @@ import { Home, ShoppingBag, ClipboardList, Heart, UserCircle, Store, MapPin, Nav
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getSavedBusinesses, isBusinessSaved, saveBusiness, removeSavedBusiness, SAVED_BUSINESSES_CHANGED_EVENT, } from "@/lib/saved";
+import { sellerPath } from "@/lib/seo";
 type ProductImage = {
     id: string;
     url: string;
@@ -1008,7 +1009,7 @@ export default function NearMePage() {
                     null;
                 return (<article key={business.id} className="overflow-hidden rounded-xl border border-[#E8E4DE] bg-white transition hover:-translate-y-0.5 hover:shadow-md">
 
-                                <Link href={`/seller/${business.id}`} className="relative flex h-[110px] items-center justify-center overflow-hidden bg-[#FFE0D6]">
+                                <Link href={sellerPath(business.id, business.name)} className="relative flex h-[110px] items-center justify-center overflow-hidden bg-[#FFE0D6]">
 
                                   {business.imageUrl ? (<img src={business.imageUrl} alt={business.name} className="absolute inset-0 h-full w-full object-cover"/>) : (<div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/80">
 
@@ -1045,7 +1046,7 @@ export default function NearMePage() {
 
                                     <div className="min-w-0">
 
-                                      <Link href={`/seller/${business.id}`} className="truncate text-sm font-bold text-[#17202A] hover:text-[#9F2D18]">
+                                      <Link href={sellerPath(business.id, business.name)} className="truncate text-sm font-bold text-[#17202A] hover:text-[#9F2D18]">
 
                                         {business.name}
 
@@ -1134,7 +1135,7 @@ export default function NearMePage() {
 
                                     </div>)}
 
-                                  <Link href={`/seller/${business.id}`} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#FFF1ED] py-2.5 text-[11px] font-bold text-[#9F2D18]">
+                                  <Link href={sellerPath(business.id, business.name)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#FFF1ED] py-2.5 text-[11px] font-bold text-[#9F2D18]">
 
                                     Browse
 

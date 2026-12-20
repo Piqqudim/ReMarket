@@ -27,7 +27,13 @@ export type PublicRateLimitScope =
   | "business-review-write"
   | "product-review-read"
   | "product-review-write"
-  | "account-security";
+  | "account-security"
+  | "order-dispute"
+  | "engagement-event"
+  | "offer-write"
+  | "coupon-check"
+  | "group-buy"
+  | "store-follow";
 
 export type RateLimitResult = {
   allowed: boolean;
@@ -135,6 +141,37 @@ const PUBLIC_RATE_LIMITS: Record<
   // additionally enforced in PostgreSQL.
   "account-security": {
     limit: 8,
+    windowMs: 60_000,
+  },
+
+  "order-dispute": {
+    limit: 5,
+    windowMs: 60_000,
+  },
+
+  // Product view / add-to-cart / search-click beacons (ranking signals).
+  "engagement-event": {
+    limit: 120,
+    windowMs: 60_000,
+  },
+
+  "offer-write": {
+    limit: 10,
+    windowMs: 60_000,
+  },
+
+  "coupon-check": {
+    limit: 20,
+    windowMs: 60_000,
+  },
+
+  "group-buy": {
+    limit: 10,
+    windowMs: 60_000,
+  },
+
+  "store-follow": {
+    limit: 30,
     windowMs: 60_000,
   },
 };
