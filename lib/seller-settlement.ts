@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
   NotificationPriority,
   NotificationType,
+  PaymentRefundStatus,
+  PaymentStatus,
   Prisma,
   SellerPayoutStatus,
   SellerSettlementStatus,
@@ -165,9 +167,14 @@ export async function createSettlementAfterBuyerConfirmation(
       sellerId: true,
       sellerOrderCode: true,
       subtotal: true,
+      sellerFundedDiscount: true,
       status: true,
       completedAt: true,
       items: { select: { lineTotal: true } },
+      refunds: {
+        select: { amount: true, currency: true, status: true, processedAt: true },
+        orderBy: { createdAt: "asc" },
+      },
       order: {
         select: {
           id: true,
@@ -184,6 +191,10 @@ export async function createSettlementAfterBuyerConfirmation(
               providerTransactionId: true,
               status: true,
               paidAt: true,
+              refunds: {
+                where: { provider: "PAYSTACK" },
+                select: { amount: true, status: true, sellerOrderId: true },
+              },
             },
           },
         },
@@ -213,7 +224,9 @@ export async function createSettlementAfterBuyerConfirmation(
 
   const verifiedPayments = sellerOrder.order.payments.filter((payment) =>
     payment.provider === "PAYSTACK" &&
-    payment.status === "SUCCESS" &&
+    (payment.status === PaymentStatus.SUCCESS ||
+      payment.status === PaymentStatus.PARTIALLY_REFUNDED ||
+      payment.status === PaymentStatus.REFUNDED) &&
     Boolean(payment.providerReference?.trim()) &&
     Boolean(payment.providerTransactionId?.trim()) &&
     payment.paidAt !== null &&
@@ -233,8 +246,16 @@ export async function createSettlementAfterBuyerConfirmation(
   }
 
   const grossSalesAmount = sellerOrder.subtotal;
-  const commissionAmount = calculateCommission(grossSalesAmount);
-  const netPayoutAmount = grossSalesAmount - commissionAmount;
+  // Seller-funded coupons/offers reduce what the seller earns. ReMarket's
+  // commission is charged on the discounted amount; platform-funded
+  // discounts are absorbed by ReMarket and never touch the seller payout.
+  const sellerDiscount = Math.min(
+    grossSalesAmount,
+    Math.max(0, Number.isSafeInteger(sellerOrder.sellerFundedDiscount) ? sellerOrder.sellerFundedDiscount : 0),
+  );
+  const commissionAmount = calculateCommission(grossSalesAmount - sellerDiscount);
+  const adjustmentAmount = -sellerDiscount;
+  const netPayoutAmount = grossSalesAmount + adjustmentAmount - commissionAmount;
 
   if (!Number.isSafeInteger(netPayoutAmount) || netPayoutAmount < 0) {
     throw new Error("Calculated seller payout amount is invalid.");
@@ -250,9 +271,35 @@ export async function createSettlementAfterBuyerConfirmation(
     select: { id: true },
   });
 
-  const settlementStatus = payoutAccount
-    ? SellerSettlementStatus.READY
-    : SellerSettlementStatus.AWAITING_PAYOUT_ACCOUNT;
+  // A SellerOrder can have a buyer-favour dispute resolution and then later
+  // reach delivery confirmation. Do not automatically pay the original
+  // pre-refund estimate in that case. The seller/platform split for a refund
+  // is a finance decision, so hold the settlement until an Admin reconciles it.
+  const nonFailedRefunds = sellerOrder.refunds.filter(
+    (refund) => refund.status !== PaymentRefundStatus.FAILED,
+  );
+  const refundExposureAmount = nonFailedRefunds.reduce((sum, refund) => sum + refund.amount, 0);
+  const hasFullyRefundedPayment = verifiedPayments.some(
+    (payment) => payment.status === PaymentStatus.REFUNDED,
+  );
+  const hasUntrackedPartialRefund = verifiedPayments.some((payment) =>
+    payment.status === PaymentStatus.PARTIALLY_REFUNDED &&
+    !payment.refunds.some((refund) => refund.status !== PaymentRefundStatus.FAILED),
+  );
+  const hasRefundExposure = nonFailedRefunds.length > 0 || hasFullyRefundedPayment || hasUntrackedPartialRefund;
+  const settlementFailureReason = hasRefundExposure
+    ? hasFullyRefundedPayment && nonFailedRefunds.length === 0
+      ? "Financial review required: the parent Paystack payment is marked fully refunded. Reconcile its processed refund total and seller allocations before payout."
+      : hasUntrackedPartialRefund && nonFailedRefunds.length === 0
+        ? "Financial review required: the parent Paystack payment is marked partially refunded, but no matching non-failed local refund record was found. Reconcile provider and local refund records before payout."
+        : `Financial review required: this seller order has ${nonFailedRefunds.length} non-failed refund record(s) totalling ${refundExposureAmount.toLocaleString("en-NG")} ${sellerOrder.order.currency}. The displayed proceeds are a pre-refund estimate; no automatic payout was created.`
+    : null;
+
+  const settlementStatus = hasRefundExposure
+    ? SellerSettlementStatus.REQUIRES_REVIEW
+    : payoutAccount
+      ? SellerSettlementStatus.READY
+      : SellerSettlementStatus.AWAITING_PAYOUT_ACCOUNT;
 
   const settlement = await tx.sellerSettlement.create({
     data: {
@@ -261,11 +308,12 @@ export async function createSettlementAfterBuyerConfirmation(
       grossSalesAmount,
       commissionRateBps: COMMISSION_RATE_BPS,
       commissionAmount,
-      adjustmentAmount: 0,
+      adjustmentAmount,
       netPayoutAmount,
       currency: sellerOrder.order.currency,
       status: settlementStatus,
       deliveryConfirmedAt: sellerOrder.completedAt,
+      failureReason: settlementFailureReason,
     },
   });
 
@@ -286,10 +334,13 @@ export async function createSettlementAfterBuyerConfirmation(
         grossSalesAmount,
         commissionRateBps: COMMISSION_RATE_BPS,
         commissionAmount,
-        adjustmentAmount: 0,
+        adjustmentAmount,
         netPayoutAmount,
         status: settlementStatus,
         deliveryConfirmedAt: sellerOrder.completedAt.toISOString(),
+        financialReviewRequired: hasRefundExposure,
+        financialReviewReason: settlementFailureReason,
+        refundExposureAmount,
       },
     };
     await tx.sellerSalesDocument.update({
@@ -301,7 +352,7 @@ export async function createSettlementAfterBuyerConfirmation(
   let payoutId: string | null = null;
   let finalStatus: SellerSettlementStatus = settlementStatus;
 
-  if (payoutAccount && netPayoutAmount > 0) {
+  if (!hasRefundExposure && payoutAccount && netPayoutAmount > 0) {
     const reference = createTransferReference();
     const payout = await tx.sellerPayout.create({
       data: {
@@ -324,7 +375,7 @@ export async function createSettlementAfterBuyerConfirmation(
       select: { id: true },
     });
     payoutId = payout.id;
-  } else if (payoutAccount && netPayoutAmount === 0) {
+  } else if (!hasRefundExposure && payoutAccount && netPayoutAmount === 0) {
     finalStatus = SellerSettlementStatus.REQUIRES_REVIEW;
     await tx.sellerSettlement.update({
       where: { id: settlement.id },
@@ -364,11 +415,52 @@ export async function queueAwaitingSellerSettlements(
       sellerId: true,
       netPayoutAmount: true,
       currency: true,
+      sellerOrder: {
+        select: {
+          sellerOrderCode: true,
+          refunds: {
+            where: { status: { not: PaymentRefundStatus.FAILED } },
+            select: { amount: true },
+          },
+          order: {
+            select: {
+              payments: {
+                where: { provider: "PAYSTACK", status: { in: [PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED] } },
+                select: {
+                  id: true,
+                  status: true,
+                  refunds: {
+                    where: { provider: "PAYSTACK" },
+                    select: { status: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     },
   });
 
   const payoutIds: string[] = [];
   for (const settlement of settlements) {
+    const hasUntrackedRefundState = settlement.sellerOrder.order.payments.some((payment) =>
+      payment.status === PaymentStatus.REFUNDED ||
+      (payment.status === PaymentStatus.PARTIALLY_REFUNDED &&
+        !payment.refunds.some((refund) => refund.status !== PaymentRefundStatus.FAILED)),
+    );
+    if (settlement.sellerOrder.refunds.length > 0 || hasUntrackedRefundState) {
+      const refundExposure = settlement.sellerOrder.refunds.reduce((sum, refund) => sum + refund.amount, 0);
+      const reason = hasUntrackedRefundState && settlement.sellerOrder.refunds.length === 0
+        ? `Financial review required: seller order ${settlement.sellerOrder.sellerOrderCode} has a refunded parent payment state without a matching safe local SellerOrder refund allocation. No automatic payout was queued.`
+        : `Financial review required: seller order ${settlement.sellerOrder.sellerOrderCode} has non-failed refund records totalling ${refundExposure.toLocaleString("en-NG")}. No automatic payout was queued.`;
+      await tx.sellerSettlement.update({
+        where: { id: settlement.id },
+        data: { status: SellerSettlementStatus.REQUIRES_REVIEW, failureReason: reason },
+      });
+      continue;
+    }
+
     if (!Number.isSafeInteger(settlement.netPayoutAmount) || settlement.netPayoutAmount <= 0) {
       await tx.sellerSettlement.update({
         where: { id: settlement.id },
@@ -511,17 +603,73 @@ export async function initiateQueuedSellerPayout(payoutId: string) {
   }
 
   const claimed = await prisma.$transaction(async (tx) => {
+    // Serialize payout claiming with Admin refund reservations on the same
+    // SellerOrder. Whichever transaction obtains this row lock first commits
+    // its decision before the other can inspect the financial state.
+    const payoutIdentity = await tx.sellerPayout.findUnique({
+      where: { id: payoutId },
+      select: { settlement: { select: { sellerOrderId: true } } },
+    });
+    if (!payoutIdentity) return { ok: false as const, status: "NOT_FOUND" };
+    await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "SellerOrder" WHERE "id" = ${payoutIdentity.settlement.sellerOrderId} FOR UPDATE
+    `;
+
     const payout = await tx.sellerPayout.findUnique({
       where: { id: payoutId },
       include: {
         payoutAccount: { select: { recipientCode: true, isActive: true, verifiedAt: true } },
-        settlement: { select: { id: true } },
+        settlement: {
+          select: {
+            id: true,
+            sellerOrder: {
+              select: {
+                sellerOrderCode: true,
+                refunds: {
+                  where: { status: { not: PaymentRefundStatus.FAILED } },
+                  select: { amount: true },
+                },
+                order: {
+                  select: {
+                    payments: {
+                      where: { provider: "PAYSTACK", status: { in: [PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED] } },
+                      select: {
+                        id: true,
+                        status: true,
+                        refunds: {
+                          where: { provider: "PAYSTACK" },
+                          select: { status: true },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
         attempts: { orderBy: { attemptNumber: "desc" }, take: 1 },
       },
     });
 
     if (!payout || payout.status !== SellerPayoutStatus.QUEUED) {
       return { ok: false as const, status: payout?.status ?? "NOT_FOUND" };
+    }
+
+    const hasUntrackedRefundState = payout.settlement.sellerOrder.order.payments.some((payment) =>
+      payment.status === PaymentStatus.REFUNDED ||
+      (payment.status === PaymentStatus.PARTIALLY_REFUNDED &&
+        !payment.refunds.some((refund) => refund.status !== PaymentRefundStatus.FAILED)),
+    );
+    if (payout.settlement.sellerOrder.refunds.length > 0 || hasUntrackedRefundState) {
+      const refundExposure = payout.settlement.sellerOrder.refunds.reduce((sum, refund) => sum + refund.amount, 0);
+      const reason = hasUntrackedRefundState && payout.settlement.sellerOrder.refunds.length === 0
+        ? `Financial review required: seller order ${payout.settlement.sellerOrder.sellerOrderCode} has a refunded parent payment state without a matching safe local SellerOrder refund allocation. Transfer initiation was blocked.`
+        : `Financial review required: seller order ${payout.settlement.sellerOrder.sellerOrderCode} has non-failed refund records totalling ${refundExposure.toLocaleString("en-NG")}. Transfer initiation was blocked.`;
+      await tx.sellerPayout.update({ where: { id: payout.id }, data: { status: SellerPayoutStatus.REQUIRES_REVIEW, failureReason: reason, nextAttemptAt: null } });
+      await tx.sellerPayoutAttempt.updateMany({ where: { payoutId: payout.id, status: SellerPayoutStatus.QUEUED }, data: { status: SellerPayoutStatus.REQUIRES_REVIEW, failureReason: reason } });
+      await tx.sellerSettlement.update({ where: { id: payout.settlementId }, data: { status: SellerSettlementStatus.REQUIRES_REVIEW, failureReason: reason } });
+      return { ok: false as const, status: SellerPayoutStatus.REQUIRES_REVIEW };
     }
 
     const attempt = payout.attempts[0];

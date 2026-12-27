@@ -125,6 +125,7 @@ export async function GET(
         imageUrl: true,
         availability: true,
         verification: true,
+        performanceLevel: true,
 
         location: {
           select: {
@@ -314,6 +315,7 @@ export async function GET(
       availability: business.availability,
       verification: business.verification,
       verified: business.verification === "VERIFIED",
+      performanceLevel: business.performanceLevel,
 
       category: businessCategories[0]?.name ?? "Other",
       categories: businessCategories.map((category) => category.name),

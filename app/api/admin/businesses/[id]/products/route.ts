@@ -3,6 +3,7 @@ import {
   BusinessStatus,
   NotificationPriority,
   NotificationType,
+  ProductCondition,
   Prisma,
   Role,
 } from "@prisma/client";
@@ -18,6 +19,11 @@ import {
   qualifyReferralForUser,
 } from "@/lib/referrals";
 import { getPurchasedProductSlotCount } from "@/lib/product-slots";
+import {
+  attributesForPrisma,
+  parseAttributes,
+  parseCondition,
+} from "@/lib/item-specifics";
 
 const BASE_MAX_ACTIVE_PRODUCTS = 100;
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -26,6 +32,7 @@ const MAX_KEYWORDS = 30;
 const MAX_KEYWORD_LENGTH = 80;
 const MAX_KEYWORDS_TOTAL_LENGTH = 1500;
 const MAX_PRISMA_INT = 2_147_483_647;
+const MAX_SHIPPING_MEASUREMENT = 1000;
 
 const VALID_AVAILABILITIES = [
   Availability.AVAILABLE,
@@ -116,6 +123,30 @@ function parseOptionalInt(
   }
 
   return { valid: true, value: parsed };
+}
+
+function parseOptionalPositiveDecimal(
+  value: unknown,
+): { valid: boolean; value: number | null } {
+  if (value === undefined || value === null || value === "") {
+    return { valid: true, value: null };
+  }
+  if (typeof value !== "number" && typeof value !== "string") {
+    return { valid: false, value: null };
+  }
+  if (typeof value === "string" && !/^\d+(?:\.\d+)?$/.test(value.trim())) {
+    return { valid: false, value: null };
+  }
+  const parsed = typeof value === "number" ? value : Number(value.trim());
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_SHIPPING_MEASUREMENT
+    ? { valid: true, value: parsed }
+    : { valid: false, value: null };
+}
+
+function hasCompleteShippingMeasurements(values: Array<number | null>): boolean {
+  return values.length === 4 && values.every(
+    (value) => value !== null && Number.isFinite(value) && value > 0,
+  );
 }
 
 function isAvailability(value: unknown): value is ProductAvailability {
@@ -426,6 +457,40 @@ export async function POST(
     const priceMax = parsedPriceMax.value;
     const originalPrice = parsedOriginalPrice.value;
 
+    const stockQuantityResult = parseOptionalInt(body.stockQuantity);
+    if (!stockQuantityResult.valid) {
+      return jsonError("Stock quantity must be null or a whole number between 0 and 2,147,483,647.", 400);
+    }
+
+    const shippingWeightResult = parseOptionalPositiveDecimal(body.shippingWeightKg);
+    const shippingLengthResult = parseOptionalPositiveDecimal(body.shippingLengthCm);
+    const shippingWidthResult = parseOptionalPositiveDecimal(body.shippingWidthCm);
+    const shippingHeightResult = parseOptionalPositiveDecimal(body.shippingHeightCm);
+    if (
+      !shippingWeightResult.valid ||
+      !shippingLengthResult.valid ||
+      !shippingWidthResult.valid ||
+      !shippingHeightResult.valid
+    ) {
+      return jsonError("Package weight and dimensions must be positive numbers no greater than 1,000.", 400);
+    }
+    const shippingMeasurements = [
+      shippingWeightResult.value,
+      shippingLengthResult.value,
+      shippingWidthResult.value,
+      shippingHeightResult.value,
+    ];
+    const hasAnyShippingMeasurement = shippingMeasurements.some((value) => value !== null);
+    const hasCompleteShipping = hasCompleteShippingMeasurements(shippingMeasurements);
+    if (hasAnyShippingMeasurement && !hasCompleteShipping) {
+      return jsonError("Enter all four package measurements, or leave all four empty.", 400);
+    }
+
+    const attributesResult = parseAttributes(body.attributes);
+    if (!attributesResult.valid) return jsonError(attributesResult.error, 400);
+    const conditionResult = parseCondition(body.condition);
+    if (!conditionResult.valid) return jsonError("Invalid item condition.", 400);
+
     const pricingError = validateProductPricing(price, priceMin, priceMax);
     if (pricingError) return jsonError(pricingError, 400);
 
@@ -447,6 +512,10 @@ export async function POST(
         return jsonError("Invalid product availability value.", 400);
       }
       availability = body.availability;
+    }
+
+    if (availability === Availability.AVAILABLE && price !== null && price > 0 && !hasCompleteShipping) {
+      return jsonError("Add the packaged item's weight and all dimensions before marking a fixed-price product as Available.", 400);
     }
 
     let status: ProductStatus = BusinessStatus.ACTIVE;
@@ -493,6 +562,13 @@ export async function POST(
       priceMin,
       priceMax,
       availability,
+      stockQuantity: stockQuantityResult.value,
+      shippingWeightKg: shippingWeightResult.value,
+      shippingLengthCm: shippingLengthResult.value,
+      shippingWidthCm: shippingWidthResult.value,
+      shippingHeightCm: shippingHeightResult.value,
+      attributes: attributesForPrisma(attributesResult.value),
+      condition: conditionResult.value,
       keywords,
       imageUrl,
       images,
@@ -561,6 +637,13 @@ async function createProductWithCapacityRetry(input: {
   priceMin: number | null;
   priceMax: number | null;
   availability: ProductAvailability;
+  stockQuantity: number | null;
+  shippingWeightKg: number | null;
+  shippingLengthCm: number | null;
+  shippingWidthCm: number | null;
+  shippingHeightCm: number | null;
+  attributes: Prisma.InputJsonValue | typeof Prisma.DbNull;
+  condition: ProductCondition;
   keywords: string[];
   imageUrl: string | null;
   images: ProductImageInput[];
@@ -618,6 +701,13 @@ async function createProductWithCapacityRetry(input: {
               priceMin: input.priceMin,
               priceMax: input.priceMax,
               availability: input.availability,
+              stockQuantity: input.stockQuantity,
+              shippingWeightKg: input.shippingWeightKg,
+              shippingLengthCm: input.shippingLengthCm,
+              shippingWidthCm: input.shippingWidthCm,
+              shippingHeightCm: input.shippingHeightCm,
+              attributes: input.attributes,
+              condition: input.condition,
               keywords: input.keywords,
               imageUrl: input.imageUrl,
               status: input.status,
@@ -659,6 +749,13 @@ async function createProductWithCapacityRetry(input: {
               priceMin: product.priceMin,
               priceMax: product.priceMax,
               availability: product.availability,
+              stockQuantity: product.stockQuantity,
+              shippingWeightKg: product.shippingWeightKg,
+              shippingLengthCm: product.shippingLengthCm,
+              shippingWidthCm: product.shippingWidthCm,
+              shippingHeightCm: product.shippingHeightCm,
+              attributes: product.attributes,
+              condition: product.condition,
               status: product.status,
               keywords: product.keywords,
               imageUrl: product.imageUrl,

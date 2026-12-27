@@ -1,9 +1,7 @@
-import {
-  NextRequest,
-  NextResponse,
-} from "next/server";
-
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { checkPublicRateLimit } from "@/lib/rate-limit";
+import { readTextBodyLimited } from "@/lib/request-body";
 
 const ALLOWED_PLATFORMS = [
   "WHATSAPP",
@@ -14,228 +12,91 @@ const ALLOWED_PLATFORMS = [
   "DIRECTIONS",
 ] as const;
 
-type ContactPlatform =
-  (typeof ALLOWED_PLATFORMS)[number];
+type ContactPlatform = (typeof ALLOWED_PLATFORMS)[number];
 
-function isRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function POST(
-  req: NextRequest
-) {
+function responseHeaders(rateHeaders: Headers): Headers {
+  const headers = new Headers(rateHeaders);
+  headers.set("Cache-Control", "no-store, max-age=0");
+  headers.set("X-Content-Type-Options", "nosniff");
+  return headers;
+}
+
+function jsonError(message: string, status: number, headers: Headers) {
+  return NextResponse.json({ error: message }, { status, headers });
+}
+
+/**
+ * Legacy contact-event endpoint retained for older clients.
+ * It applies the same limits and request/business matching rules as
+ * /api/events/contact so the compatibility path is not a weaker bypass.
+ */
+export async function POST(request: NextRequest) {
+  const limit = checkPublicRateLimit(request, "contact-event");
+  const headers = responseHeaders(limit.headers);
+  if (!limit.allowed) {
+    headers.set("Retry-After", String(limit.retryAfterSeconds));
+    return jsonError("Too many contact events. Please try again shortly.", 429, headers);
+  }
+
+  const bodyResult = await readTextBodyLimited(request, 4 * 1024);
+  if (!bodyResult.ok) {
+    return jsonError(
+      bodyResult.reason === "too_large" ? "Request body is too large." : "Invalid request body.",
+      bodyResult.reason === "too_large" ? 413 : 400,
+      headers,
+    );
+  }
+
+  let body: unknown;
   try {
-    /*
-     * -----------------------------------------
-     * PARSE REQUEST BODY
-     * -----------------------------------------
-     */
+    body = JSON.parse(bodyResult.text);
+  } catch {
+    return jsonError("Invalid JSON body.", 400, headers);
+  }
 
-    let body: unknown;
+  if (!isRecord(body)) return jsonError("Invalid request body.", 400, headers);
 
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json(
-        {
-          error: "Invalid JSON body",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
+  const businessId = typeof body.businessId === "string" ? body.businessId.trim() : "";
+  const requestId = typeof body.requestId === "string" ? body.requestId.trim() || null : null;
+  const platformValue = typeof body.platform === "string" ? body.platform.trim().toUpperCase() : "";
 
-    if (!isRecord(body)) {
-      return NextResponse.json(
-        {
-          error: "Invalid request body",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
+  if (!businessId || businessId.length > 100) {
+    return jsonError("A valid business ID is required.", 400, headers);
+  }
+  if (body.requestId !== undefined && body.requestId !== null && (typeof body.requestId !== "string" || (requestId && requestId.length > 100))) {
+    return jsonError("Invalid request ID.", 400, headers);
+  }
+  if (!ALLOWED_PLATFORMS.includes(platformValue as ContactPlatform)) {
+    return jsonError("Invalid contact platform.", 400, headers);
+  }
 
-    /*
-     * -----------------------------------------
-     * READ FIELDS
-     * -----------------------------------------
-     */
-
-    const businessId =
-      typeof body.businessId === "string"
-        ? body.businessId.trim()
-        : "";
-
-    const requestId =
-      typeof body.requestId === "string"
-        ? body.requestId.trim() || null
-        : null;
-
-    const platform =
-      typeof body.platform === "string"
-        ? body.platform.trim().toUpperCase()
-        : "";
-
-    /*
-     * -----------------------------------------
-     * VALIDATE REQUIRED FIELDS
-     * -----------------------------------------
-     */
-
-    if (!businessId || !platform) {
-      return NextResponse.json(
-        {
-          error:
-            "businessId and platform are required",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
-
-    /*
-     * -----------------------------------------
-     * VALIDATE PLATFORM
-     * -----------------------------------------
-     */
-
-    if (
-      !ALLOWED_PLATFORMS.includes(
-        platform as ContactPlatform
-      )
-    ) {
-      return NextResponse.json(
-        {
-          error: "Invalid platform",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
-
-    /*
-     * -----------------------------------------
-     * VERIFY BUSINESS
-     * -----------------------------------------
-     *
-     * Only active, non-soft-deleted businesses
-     * may receive contact events.
-     */
-
-    const business =
-      await prisma.business.findFirst({
-        where: {
-          id: businessId,
-          status: "ACTIVE",
-          deletedAt: null,
-        },
-        select: {
-          id: true,
-        },
-      });
-
-    if (!business) {
-      return NextResponse.json(
-        {
-          error: "Business not found",
-        },
-        {
-          status: 404,
-        }
-      );
-    }
-
-    /*
-     * -----------------------------------------
-     * VERIFY REQUEST WHEN PROVIDED
-     * -----------------------------------------
-     */
+  try {
+    const business = await prisma.business.findFirst({
+      where: { id: businessId, status: "ACTIVE", deletedAt: null },
+      select: { id: true },
+    });
+    if (!business) return jsonError("Business not found.", 404, headers);
 
     if (requestId) {
-      const buyerRequest =
-        await prisma.buyerRequest.findUnique({
-          where: {
-            id: requestId,
-          },
-          select: {
-            id: true,
-          },
-        });
-
-      if (!buyerRequest) {
-        return NextResponse.json(
-          {
-            error: "Request not found",
-          },
-          {
-            status: 404,
-          }
-        );
-      }
+      const match = await prisma.match.findUnique({
+        where: { requestId_businessId: { requestId, businessId } },
+        select: { requestId: true, businessId: true },
+      });
+      if (!match) return jsonError("Business is not matched to this request.", 400, headers);
     }
 
-    /*
-     * -----------------------------------------
-     * CREATE CONTACT EVENT
-     * -----------------------------------------
-     */
+    const event = await prisma.contactEvent.create({
+      data: { businessId, requestId, platform: platformValue as ContactPlatform },
+      select: { id: true, businessId: true, requestId: true, platform: true, createdAt: true },
+    });
 
-    const event =
-      await prisma.contactEvent.create({
-        data: {
-          businessId,
-          requestId,
-          platform:
-            platform as ContactPlatform,
-        },
-        select: {
-          id: true,
-          businessId: true,
-          requestId: true,
-          platform: true,
-          createdAt: true,
-        },
-      });
-
-    /*
-     * -----------------------------------------
-     * SUCCESS
-     * -----------------------------------------
-     */
-
-    return NextResponse.json(
-      {
-        success: true,
-        event,
-      },
-      {
-        status: 201,
-      }
-    );
+    return NextResponse.json({ success: true, event }, { status: 201, headers });
   } catch (error) {
-    console.error(
-      "Contact event error:",
-      error
-    );
-
-    return NextResponse.json(
-      {
-        error:
-          "Unable to record contact event",
-      },
-      {
-        status: 500,
-      }
-    );
+    console.error("Legacy contact event error:", error);
+    return jsonError("Unable to record contact event.", 500, headers);
   }
 }

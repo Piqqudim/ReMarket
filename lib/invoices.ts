@@ -135,6 +135,8 @@ export async function ensureInvoiceForPaidOrder(orderId: string) {
       currency: order.currency,
       itemsSubtotal: order.itemsSubtotal,
       deliveryFee: order.deliveryFee,
+      couponDiscount: order.discountTotal,
+      couponCode: order.couponCode,
       totalAmount: order.totalAmount,
       amountPaid,
       outstandingAmount: Math.max(0, order.totalAmount - amountPaid),

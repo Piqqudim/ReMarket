@@ -1,22 +1,14 @@
-
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ShoppingCart,
-  Plus,
-  Minus,
-  LoaderCircle,
-  CheckCircle2,
-  ArrowRight,
-} from "lucide-react";
+import { ArrowRight, CheckCircle2, Heart, LoaderCircle, Minus, Plus, ShoppingCart, Store, Zap } from "lucide-react";
 
-type Availability =
-  | "AVAILABLE"
-  | "ASK_SELLER"
-  | "UNAVAILABLE";
+import { showToast } from "@/components/storefront/Toaster";
+import { toggleSavedProduct, useSavedProduct } from "@/components/storefront/saved-products";
+
+type Availability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 
 type AddToCartButtonProps = {
   productId: string;
@@ -27,32 +19,21 @@ type AddToCartButtonProps = {
   isPurchaseReady?: boolean;
   hasShippingMeasurements?: boolean;
   compact?: boolean;
+  /** Product page: quantity + Add to cart + Buy now, plus a pinned mobile buy bar. */
+  showBuyBar?: boolean;
+  /** Used by the mobile buy bar's "Store" shortcut. */
+  sellerHref?: string;
 };
 
 const MAX_QUANTITY = 50;
 const CART_CHANGED_EVENT = "remarket-cart-changed";
 
-function isRecord(
-  value: unknown,
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function getSafeStockQuantity(
-  value: number | null | undefined,
-): number | null {
-  if (
-    typeof value !== "number" ||
-    !Number.isSafeInteger(value) ||
-    value < 0
-  ) {
-    return null;
-  }
-
+function getSafeStockQuantity(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return null;
   return value;
 }
 
@@ -70,134 +51,103 @@ export default function AddToCartButton({
   isPurchaseReady = true,
   hasShippingMeasurements = true,
   compact = false,
+  showBuyBar = false,
+  sellerHref,
 }: AddToCartButtonProps) {
   const router = useRouter();
-
   const [quantity, setQuantity] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"add" | "buy" | null>(null);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
+  const { saved, busy: saving } = useSavedProduct(productId);
+  const loading = pendingAction !== null;
 
   const hasExplicitStock = stockQuantity !== null && stockQuantity !== undefined;
   const hasInvalidStock = hasExplicitStock && getSafeStockQuantity(stockQuantity) === null;
   const safeStock = hasInvalidStock ? 0 : getSafeStockQuantity(stockQuantity);
-
-  const hasValidPrice =
-    typeof price === "number" &&
-    Number.isSafeInteger(price) &&
-    price > 0;
-
+  const hasValidPrice = typeof price === "number" && Number.isSafeInteger(price) && price > 0;
   const outOfStock = safeStock !== null && safeStock <= 0 && !hasInvalidStock;
   const unavailable = availability === "UNAVAILABLE";
-
   const canPurchase =
-    isPurchaseReady &&
-    availability === "AVAILABLE" &&
-    hasValidPrice &&
-    !outOfStock &&
-    !unavailable &&
-    !hasInvalidStock;
+    isPurchaseReady && availability === "AVAILABLE" && hasValidPrice && !outOfStock && !unavailable && !hasInvalidStock;
 
-  const maxQuantity =
-    safeStock === null
-      ? MAX_QUANTITY
-      : Math.min(MAX_QUANTITY, safeStock);
-
-  const selectedQuantity = Math.min(
-    Math.max(1, quantity),
-    Math.max(1, maxQuantity),
-  );
-
-  useEffect(() => {
-    setQuantity((current) =>
-      Math.min(
-        Math.max(1, current),
-        Math.max(1, maxQuantity),
-      ),
-    );
-  }, [maxQuantity]);
+  const maxQuantity = safeStock === null ? MAX_QUANTITY : Math.min(MAX_QUANTITY, safeStock);
+  const selectedQuantity = Math.min(Math.max(1, quantity), Math.max(1, maxQuantity));
 
   function changeQuantity(nextQuantity: number) {
-    setQuantity(
-      Math.min(
-        Math.max(1, nextQuantity),
-        maxQuantity,
-      ),
-    );
-
+    setQuantity(Math.min(Math.max(1, nextQuantity), maxQuantity));
     setSuccess(false);
     setError("");
   }
 
-  async function addToCart() {
-    if (
-      !canPurchase ||
-      loading ||
-      selectedQuantity < 1 ||
-      selectedQuantity > maxQuantity
-    ) {
-      return;
-    }
+  async function addToCart(mode: "add" | "buy" = "add") {
+    if (!canPurchase || loading || selectedQuantity < 1 || selectedQuantity > maxQuantity) return;
 
-    setLoading(true);
+    setPendingAction(mode);
     setError("");
     setSuccess(false);
 
     try {
       const response = await fetch("/api/cart/items", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({
-          productId,
-          quantity: selectedQuantity,
-        }),
+        body: JSON.stringify({ productId, quantity: selectedQuantity }),
       });
+      const payload: unknown = await response.json().catch(() => null);
 
-      const payload: unknown = await response
-        .json()
-        .catch(() => null);
+      if (response.status === 401 || response.status === 403) {
+        const callbackUrl = `/product/${encodeURIComponent(productId)}`;
+        router.push(`/buyer/login?callbackUrl=${encodeURIComponent(callbackUrl)}`);
+        return;
+      }
+      if (!response.ok) throw new Error(getApiError(payload));
 
-      if (
-        response.status === 401 ||
-        response.status === 403
-      ) {
-        const callbackUrl =
-          `/product/${encodeURIComponent(productId)}`;
+      // Notify the header badge and the slide-over cart.
+      window.dispatchEvent(new Event(CART_CHANGED_EVENT));
 
-        router.push(
-          `/buyer/login?callbackUrl=${encodeURIComponent(callbackUrl)}`,
-        );
-
+      if (mode === "buy") {
+        router.push("/cart");
         return;
       }
 
-      if (!response.ok) {
-        throw new Error(getApiError(payload));
-      }
-
       setSuccess(true);
-
-      // Notify the global header and homepage side cart.
-      window.dispatchEvent(
-        new Event(CART_CHANGED_EVENT),
-      );
-
-      // Refresh server-rendered data where applicable.
+      showToast({ kind: "success", message: "Added to your cart", action: { label: "View cart", href: "/cart" } });
       router.refresh();
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Something went wrong. Please try again.",
-      );
+      const message = requestError instanceof Error ? requestError.message : "Something went wrong. Please try again.";
+      setError(message);
+      showToast({ kind: "error", message });
     } finally {
-      setLoading(false);
+      setPendingAction(null);
     }
   }
+
+  async function toggleSaved() {
+    const result = await toggleSavedProduct(productId);
+    if (result.ok) {
+      showToast(result.saved ? { kind: "success", message: "Saved for later", action: { label: "View saved", href: "/saved" } } : { message: "Removed from saved" });
+    } else {
+      showToast({
+        kind: "error",
+        message: result.message,
+        action: result.status === 401 ? { label: "Sign in", href: `/buyer/login?callbackUrl=${encodeURIComponent(`/product/${productId}`)}` } : undefined,
+      });
+    }
+  }
+
+  const saveButton = showBuyBar ? (
+    <button
+      type="button"
+      onClick={() => void toggleSaved()}
+      aria-pressed={saved}
+      aria-busy={saving || undefined}
+      className="rm2-buybar-icon"
+    >
+      <Heart aria-hidden="true" />
+      {saved ? "Saved" : "Save"}
+    </button>
+  ) : null;
 
   if (!canPurchase) {
     const title = hasInvalidStock
@@ -207,17 +157,16 @@ export default function AddToCartButton({
         : unavailable
           ? "Currently unavailable"
           : availability === "ASK_SELLER"
-            ? "Ask seller to confirm availability"
+            ? "Ask the seller to confirm availability"
             : !hasValidPrice
               ? "Fixed price required"
               : !hasShippingMeasurements
                 ? "Delivery details incomplete"
                 : "Online checkout unavailable";
-
     const message = hasInvalidStock
       ? "The available stock information could not be confirmed. Please contact the seller."
       : outOfStock
-        ? "This product cannot currently be added to your cart."
+        ? "This product cannot currently be added to your cart. Save it and check back soon."
         : unavailable
           ? "The seller has marked this product as unavailable."
           : availability === "ASK_SELLER"
@@ -229,15 +178,21 @@ export default function AddToCartButton({
                 : "This product is not currently eligible for online checkout.";
 
     return (
-      <div className="rounded-xl border border-[#EAE6DF] bg-[#FCFAF6] px-4 py-3">
-        <p className="text-xs font-bold text-[#514840]">
-          {title}
-        </p>
-
-        <p className="mt-1 text-[11px] leading-5 text-[#756B61]">
-          {message}
-        </p>
-      </div>
+      <>
+        <div className="rm2-unavailable">
+          <p>{title}</p>
+          <p>{message}</p>
+        </div>
+        {showBuyBar && (
+          <div className="rm2-buybar" role="region" aria-label="Product actions">
+            {sellerHref && (
+              <Link href={sellerHref} className="rm2-buybar-icon"><Store aria-hidden="true" />Store</Link>
+            )}
+            {saveButton}
+            <button type="button" disabled className="rm2-btn rm2-btn-ghost">{outOfStock ? "Out of stock" : "Not available online"}</button>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -248,131 +203,97 @@ export default function AddToCartButton({
           type="button"
           onClick={() => void addToCart()}
           disabled={loading || selectedQuantity > maxQuantity || maxQuantity < 1}
-          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5A36] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#E94E2C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+          className="rm2-btn rm2-btn-primary rm2-btn-block"
           aria-label="Add this product to cart"
         >
           {loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}
           {loading ? "Adding…" : success ? "Added to cart" : "Add to cart"}
         </button>
         {error && <p role="alert" className="text-xs leading-5 text-red-700">{error}</p>}
-        {success && (
-          <p role="status" className="text-xs font-semibold text-[#137A59]">
-            Added successfully. <Link href="/cart" className="underline underline-offset-2">View cart</Link>
-          </p>
-        )}
       </div>
     );
   }
 
+  const quantityControl = (size: "md" | "sm") => (
+    <div className={`rm2-qty ${size === "sm" ? "rm2-qty--sm" : ""}`} role="group" aria-label="Quantity">
+      <button type="button" onClick={() => changeQuantity(selectedQuantity - 1)} disabled={loading || selectedQuantity <= 1} aria-label="Decrease quantity">
+        <Minus aria-hidden="true" />
+      </button>
+      <output aria-live="polite" aria-label={`Quantity ${selectedQuantity}`}>{selectedQuantity}</output>
+      <button type="button" onClick={() => changeQuantity(selectedQuantity + 1)} disabled={loading || selectedQuantity >= maxQuantity} aria-label="Increase quantity">
+        <Plus aria-hidden="true" />
+      </button>
+    </div>
+  );
+
   return (
-    <section
-      className="rounded-xl border border-[#EAE6DF] bg-white p-3 sm:p-4"
-      aria-label="Purchase this product"
-    >
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="mb-1.5 text-[10px] font-semibold text-[#756B61]">
-            Quantity
+    <section className="rm2-buybox" aria-label="Purchase this product">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {quantityControl("md")}
+        {safeStock !== null && (
+          <p className={`text-[13px] font-semibold ${safeStock <= 5 ? "text-[#b54708]" : "text-[var(--rm2-muted)]"}`}>
+            {safeStock <= 5 ? `Only ${safeStock} left` : `${safeStock.toLocaleString("en-NG")} in stock`}
           </p>
+        )}
+      </div>
 
-          <div className="inline-flex h-10 items-center overflow-hidden rounded-full border border-[#EAE6DF] bg-[#FCFAF6]">
-            <button
-              type="button"
-              onClick={() =>
-                changeQuantity(selectedQuantity - 1)
-              }
-              disabled={loading || selectedQuantity <= 1}
-              aria-label="Decrease quantity"
-              className="flex h-full w-9 items-center justify-center text-[#756B61] transition hover:bg-[#FFF1ED] hover:text-[#9F2D18] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-
-            <span
-              className="min-w-8 text-center text-xs font-extrabold text-[#17202A]"
-              aria-live="polite"
-              aria-label={`Quantity ${selectedQuantity}`}
-            >
-              {selectedQuantity}
-            </span>
-
-            <button
-              type="button"
-              onClick={() =>
-                changeQuantity(selectedQuantity + 1)
-              }
-              disabled={
-                loading ||
-                selectedQuantity >= maxQuantity
-              }
-              aria-label="Increase quantity"
-              className="flex h-full w-9 items-center justify-center text-[#756B61] transition hover:bg-[#FFF1ED] hover:text-[#9F2D18] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {safeStock !== null && (
-            <p className="mt-1 text-[9px] text-[#91877E]">
-              {safeStock} available
-            </p>
-          )}
-        </div>
-
+      <div className="rm2-buy-actions">
         <button
           type="button"
-          onClick={() => void addToCart()}
-          disabled={
-            loading ||
-            selectedQuantity > maxQuantity ||
-            maxQuantity < 1
-          }
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#FF5A36] px-5 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#E94E2C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none"
+          onClick={() => void addToCart("add")}
+          disabled={loading || selectedQuantity > maxQuantity || maxQuantity < 1}
+          className="rm2-btn rm2-btn-soft"
         >
-          {loading ? (
-            <LoaderCircle className="h-4 w-4 animate-spin" />
-          ) : (
-            <ShoppingCart className="h-4 w-4" />
-          )}
-
-          {loading ? "Adding..." : "Add to cart"}
+          {pendingAction === "add" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : success ? <CheckCircle2 className="h-4 w-4" /> : <ShoppingCart className="h-4 w-4" />}
+          {pendingAction === "add" ? "Adding…" : success ? "Added" : "Add to cart"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void addToCart("buy")}
+          disabled={loading || selectedQuantity > maxQuantity || maxQuantity < 1}
+          className="rm2-btn rm2-btn-primary"
+        >
+          {pendingAction === "buy" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+          {pendingAction === "buy" ? "One moment…" : "Buy now"}
         </button>
       </div>
 
-      {error && (
-        <p
-          role="alert"
-          className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] leading-5 text-red-700"
-        >
-          {error}
+      {error && <p role="alert" className="rm2-notice" data-tone="error">{error}</p>}
+      {success && (
+        <p role="status" className="rm2-notice" data-tone="success">
+          <span className="flex-1">Added to your cart.</span>
+          <Link href="/cart" className="inline-flex items-center gap-1 font-extrabold">
+            View cart <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </p>
       )}
 
-      {success && (
-        <div
-          role="status"
-          className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#B8E5D2] bg-[#F0FBF5] px-3 py-2.5"
-        >
-          <p className="flex items-center gap-2 text-[11px] font-bold text-[#137A59]">
-            <CheckCircle2 className="h-4 w-4" />
-            Added to your cart.
-          </p>
+      <p className="rm2-fineprint">Stock is checked again when your cart is updated and at checkout. Adding a product doesn&apos;t reserve it.</p>
 
-          <Link
-            href="/cart"
-            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#9F2D18] hover:text-[#FF5A36]"
+      {showBuyBar && (
+        <div className="rm2-buybar" role="region" aria-label="Product actions">
+          {sellerHref && (
+            <Link href={sellerHref} className="rm2-buybar-icon"><Store aria-hidden="true" />Store</Link>
+          )}
+          {saveButton}
+          <button
+            type="button"
+            onClick={() => void addToCart("add")}
+            disabled={loading || selectedQuantity > maxQuantity || maxQuantity < 1}
+            className="rm2-btn rm2-btn-soft"
           >
-            View cart
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+            {pendingAction === "add" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : "Add to cart"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void addToCart("buy")}
+            disabled={loading || selectedQuantity > maxQuantity || maxQuantity < 1}
+            className="rm2-btn rm2-btn-primary"
+          >
+            {pendingAction === "buy" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : `Buy now${selectedQuantity > 1 ? ` (${selectedQuantity})` : ""}`}
+          </button>
         </div>
       )}
-
-      <p className="mt-2.5 text-[9px] leading-4 text-[#91877E]">
-        Stock is checked again by the server when your cart is
-        updated and during checkout. Adding a product does not
-        reserve stock.
-      </p>
     </section>
   );
 }

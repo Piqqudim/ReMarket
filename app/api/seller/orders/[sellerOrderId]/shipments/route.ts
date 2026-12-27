@@ -123,7 +123,7 @@ export async function POST(_request: Request, context: RouteContext) {
             status: true,
             paidAt: true,
             payments: {
-              where: { provider: "PAYSTACK", status: "SUCCESS" },
+              where: { provider: "PAYSTACK", status: { in: ["SUCCESS", "PARTIALLY_REFUNDED"] } },
               select: { id: true, paidAt: true },
               take: 1,
             },

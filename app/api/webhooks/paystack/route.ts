@@ -5,6 +5,7 @@ import { confirmPaystackPayment } from "@/lib/paystack-payment-confirmation";
 import { verifyPaystackWebhookSignature } from "@/lib/paystack";
 import { applyPaystackTransferWebhook } from "@/lib/seller-settlement";
 import { confirmProductSlotPurchase } from "@/lib/product-slot-payment";
+import { handlePaystackRefundWebhook } from "@/lib/payment-refunds";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -77,6 +78,28 @@ export async function POST(request: Request) {
       console.error("PAYSTACK_TRANSFER_WEBHOOK_PROCESSING_ERROR:", error);
       return NextResponse.json(
         { error: "Paystack transfer webhook processing failed. The event can be retried." },
+        { status: 500, headers: noStore },
+      );
+    }
+  }
+
+  // Refund events update the local refund ledger only after the webhook
+  // signature has been verified above. Unknown/manual dashboard refunds are
+  // acknowledged but logged for later reconciliation.
+  if (event.event.startsWith("refund.")) {
+    try {
+      const result = await handlePaystackRefundWebhook({ event: event.event, data });
+      if (!result.handled) {
+        console.warn("PAYSTACK_REFUND_WEBHOOK_UNMATCHED:", { event: event.event, reason: result.reason });
+      }
+      return NextResponse.json(
+        { received: true, processed: result.handled, refund: result },
+        { status: 200, headers: noStore },
+      );
+    } catch (error) {
+      console.error("PAYSTACK_REFUND_WEBHOOK_PROCESSING_ERROR:", error);
+      return NextResponse.json(
+        { error: "Paystack refund webhook processing failed. The event can be retried." },
         { status: 500, headers: noStore },
       );
     }

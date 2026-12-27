@@ -125,12 +125,14 @@ export async function GET() {
       prisma.sellerOrder.count({
         where: {
           status: "PENDING_ACCEPTANCE",
+          order: { is: { paidAt: { not: null } } },
         },
       }),
 
       prisma.order.count({
         where: {
           deliveryFeeStatus: "UNCONFIRMED",
+          paidAt: { not: null },
         },
       }),
 

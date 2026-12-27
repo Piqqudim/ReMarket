@@ -63,6 +63,7 @@ const ADMIN_NAV: AdminNavItem[] = [
   { label: "Products", href: "/admin/products", icon: Package, available: true },
   { label: "Categories", href: "/admin/categories", icon: Tags, available: true },
   { label: "Orders", href: "/admin/orders", icon: ShoppingCart, available: true },
+  { label: "Operations", href: "/admin/operations", icon: Activity, available: true },
   { label: "Delivery", href: "/admin/delivery", icon: Truck, available: false },
   { label: "Payments", href: "/admin/payments", icon: CreditCard, available: false },
   { label: "Finance", href: "/admin/finance", icon: Wallet, available: false },
@@ -72,7 +73,7 @@ const ADMIN_NAV: AdminNavItem[] = [
   { label: "Deletion requests", href: "/admin/business-deletion-requests", icon: Trash2, available: true },
 ];
 const MOBILE_NAV = ADMIN_NAV.filter(({ label }) =>
-  ["Overview", "Businesses", "Buyers", "Sellers", "Products", "Categories", "Orders", "Audit logs"].includes(label),
+  ["Overview", "Businesses", "Buyers", "Sellers", "Products", "Categories", "Orders", "Operations", "Audit logs"].includes(label),
 );
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -334,7 +335,7 @@ export default function AdminPage() {
                 <div>
                   <p className="text-sm font-medium text-[#9F2D18]">Marketplace operations</p>
                   <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#2E241F] sm:text-3xl">Overview</h1>
-                  <p className="mt-2 max-w-2xl text-sm leading-6 text-[#766C63]">Monitor ReMarket buyers, sellers, products and orders from one place. Payment and delivery integrations will be connected after their operational workflows are implemented.</p>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-[#766C63]">Monitor ReMarket buyers, sellers, products, orders, payments and delivery from one place. Use the operations workspace to review fulfilment delays, disputes, delivery exceptions and seller performance.</p>
                 </div>
                 <div className="flex items-center justify-end gap-2">
                   <NotificationBell />
@@ -369,9 +370,9 @@ export default function AdminPage() {
                 <section className="mt-8">
                   <SectionHeading title="Attention required" description="Operational items that may need the founder's review." />
                   <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
-                    <OperationCard label="Seller orders awaiting acceptance" value={data.operations.pendingSellerOrders} description="Seller orders still waiting for a response." icon={ShoppingCart} attention={data.operations.pendingSellerOrders > 0} available={false} />
-                    <OperationCard label="Unconfirmed delivery fees" value={data.operations.unconfirmedDeliveryFees} description="Orders whose delivery fee is not confirmed." icon={Truck} attention={data.operations.unconfirmedDeliveryFees > 0} available={false} />
-                    <OperationCard label="Pending payment records" value={data.operations.pendingPayments} description="Payment records awaiting a final status. Not proof of collection." icon={CreditCard} attention={data.operations.pendingPayments > 0} available={false} />
+                    <OperationCard label="Seller orders awaiting acceptance" value={data.operations.pendingSellerOrders} description="Seller orders still waiting for a response." icon={ShoppingCart} href="/admin/operations" attention={data.operations.pendingSellerOrders > 0} />
+                    <OperationCard label="Unconfirmed delivery fees" value={data.operations.unconfirmedDeliveryFees} description="Orders whose delivery fee is not confirmed." icon={Truck} href="/admin/orders" attention={data.operations.unconfirmedDeliveryFees > 0} />
+                    <OperationCard label="Pending payment records" value={data.operations.pendingPayments} description="Payment records awaiting a final status. Not proof of collection." icon={CreditCard} href="/admin/finance/reconciliation" attention={data.operations.pendingPayments > 0} />
                     <OperationCard label="Business deletion requests" value={data.operations.pendingDeletionRequests} description="Requests waiting for founder review." icon={Trash2} href="/admin/business-deletion-requests" attention={data.operations.pendingDeletionRequests > 0} />
                     <OperationCard label="Categories" value={data.operations.categories} description={`${data.operations.activeCategories.toLocaleString("en-NG")} active categories.`} icon={Tags} href="/admin/categories" />
                     <OperationCard label="Active categories" value={data.operations.activeCategories} description="Categories currently available to sellers." icon={Tags} href="/admin/categories" />

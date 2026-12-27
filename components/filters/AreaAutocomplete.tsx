@@ -534,7 +534,7 @@ export default function AreaAutocomplete({
           placeholder={placeholder}
           maxLength={100}
           disabled={disabled}
-          className="h-11 w-full rounded-xl border border-[#EAE6DF] bg-white pl-9 pr-10 text-sm text-[#17202A] outline-none transition focus:border-[#FF9A81] focus:ring-2 focus:ring-[#FF5A36]/10 disabled:cursor-not-allowed disabled:bg-[#FCFAF6]"
+          className="h-[46px] w-full rounded-[13px] border border-[#E1E4E8] bg-white pl-9 pr-10 text-base text-[#111827] outline-none transition focus:border-[#FF5A36] focus:ring-4 focus:ring-[#FF5A36]/15 lg:h-11 lg:text-sm disabled:cursor-not-allowed disabled:bg-[#FCFAF6]"
         />
 
         <button

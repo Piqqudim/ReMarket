@@ -98,6 +98,11 @@ export async function GET(request: NextRequest) {
               status: true,
               subtotal: true,
               business: { select: { id: true, name: true } },
+              refunds: {
+                where: { status: { not: "FAILED" } },
+                select: { id: true, amount: true, currency: true, status: true, processedAt: true },
+                orderBy: { createdAt: "asc" },
+              },
               order: { select: { id: true, orderCode: true, status: true, paidAt: true } },
             },
           },

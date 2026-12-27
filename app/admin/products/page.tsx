@@ -43,6 +43,15 @@ type Product = {
   price: number | null;
   priceMin: number | null;
   priceMax: number | null;
+  originalPrice: number | null;
+  stockQuantity: number | null;
+  shippingWeightKg: number | null;
+  shippingLengthCm: number | null;
+  shippingWidthCm: number | null;
+  shippingHeightCm: number | null;
+  condition: string;
+  keywords: string[];
+  attributes: Record<string, string> | null;
   availability: ProductAvailability;
   status: ProductStatus;
   imageUrl: string | null;
@@ -60,6 +69,13 @@ type Product = {
 type ProductChanges = {
   availability?: ProductAvailability;
   status?: ProductStatus;
+};
+
+type ProductPagination = {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
 };
 
 type NavItem = {
@@ -162,6 +178,21 @@ function normalizeProduct(value: unknown): Product | null {
     price: nullableNumber(value.price),
     priceMin: nullableNumber(value.priceMin),
     priceMax: nullableNumber(value.priceMax),
+    originalPrice: nullableNumber(value.originalPrice),
+    stockQuantity: nullableNumber(value.stockQuantity),
+    shippingWeightKg: nullableNumber(value.shippingWeightKg),
+    shippingLengthCm: nullableNumber(value.shippingLengthCm),
+    shippingWidthCm: nullableNumber(value.shippingWidthCm),
+    shippingHeightCm: nullableNumber(value.shippingHeightCm),
+    condition: typeof value.condition === "string" ? value.condition : "NEW",
+    keywords: Array.isArray(value.keywords)
+      ? value.keywords.filter((keyword): keyword is string => typeof keyword === "string")
+      : [],
+    attributes: isRecord(value.attributes)
+      ? Object.fromEntries(
+          Object.entries(value.attributes).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        )
+      : null,
     availability: value.availability,
     status: value.status,
     imageUrl: nullableString(value.imageUrl),
@@ -233,11 +264,41 @@ function priceLabel(product: Product): string {
   return "Price on request";
 }
 
+function inventoryLabel(product: Product): string {
+  if (product.stockQuantity === null) return "Stock not tracked";
+  if (product.stockQuantity === 0) return "Out of stock";
+  return `${product.stockQuantity.toLocaleString("en-NG")} in stock`;
+}
+
+function shippingLabel(product: Product): string {
+  const values = [
+    product.shippingWeightKg,
+    product.shippingLengthCm,
+    product.shippingWidthCm,
+    product.shippingHeightCm,
+  ];
+  return values.every((value) => value !== null) ? "Delivery measurements complete" : "Delivery measurements missing";
+}
+
+function listingDetailsLabel(product: Product): string {
+  const keywordCount = product.keywords.length;
+  const specificsCount = product.attributes ? Object.keys(product.attributes).length : 0;
+  return `${keywordCount} search keywords · ${specificsCount} item specifics`;
+}
+
 export default function AdminProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [availability, setAvailability] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [pagination, setPagination] = useState<ProductPagination>({
+    page: 1,
+    pageSize: 25,
+    totalItems: 0,
+    totalPages: 1,
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -254,6 +315,8 @@ export default function AdminProductsPage() {
       if (query.trim()) params.set("q", query.trim());
       if (status) params.set("status", status);
       if (availability) params.set("availability", availability);
+      params.set("page", String(page));
+      params.set("pageSize", String(pageSize));
 
       const response = await fetch(`/api/admin/products?${params.toString()}`, {
         method: "GET",
@@ -263,9 +326,17 @@ export default function AdminProductsPage() {
       const data = await readJson(response);
 
       if (!response.ok) throw new Error(apiError(data, "Unable to load products."));
-      if (!isRecord(data) || !Array.isArray(data.products)) {
+      if (!isRecord(data) || !Array.isArray(data.products) || !isRecord(data.pagination)) {
         throw new Error("The products response was invalid.");
       }
+
+      const paginationData = data.pagination;
+      const nextPagination: ProductPagination = {
+        page: typeof paginationData.page === "number" && Number.isSafeInteger(paginationData.page) && paginationData.page > 0 ? paginationData.page : 1,
+        pageSize: typeof paginationData.pageSize === "number" && Number.isSafeInteger(paginationData.pageSize) && paginationData.pageSize > 0 ? paginationData.pageSize : pageSize,
+        totalItems: typeof paginationData.totalItems === "number" && Number.isSafeInteger(paginationData.totalItems) && paginationData.totalItems >= 0 ? paginationData.totalItems : data.products.length,
+        totalPages: typeof paginationData.totalPages === "number" && Number.isSafeInteger(paginationData.totalPages) && paginationData.totalPages > 0 ? paginationData.totalPages : 1,
+      };
 
       const nextProducts = data.products
         .map(normalizeProduct)
@@ -273,6 +344,8 @@ export default function AdminProductsPage() {
 
       if (!signal?.aborted) {
         setProducts(nextProducts);
+        setPagination(nextPagination);
+        if (page !== nextPagination.page) setPage(nextPagination.page);
         setSuccess("");
       }
     } catch (loadError) {
@@ -285,7 +358,7 @@ export default function AdminProductsPage() {
         setRefreshing(false);
       }
     }
-  }, [query, status, availability]);
+  }, [query, status, availability, page, pageSize]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -326,13 +399,9 @@ export default function AdminProductsPage() {
       const data = await readJson(response);
       if (!response.ok) throw new Error(apiError(data, "Unable to update product."));
 
-      const updatedAt = isRecord(data) && isRecord(data.product) && typeof data.product.updatedAt === "string"
-        ? data.product.updatedAt
-        : new Date().toISOString();
-
-      setProducts((current) => current.map((item) => item.id === product.id
-        ? { ...item, ...changes, updatedAt }
-        : item));
+      // Reload the current server-side page so changed status/availability filters
+      // cannot leave a product visible when it no longer matches the active filters.
+      await loadProducts();
       setSuccess(`${product.name} was updated successfully.`);
     } catch (updateError) {
       console.error("Update admin product error:", updateError);
@@ -413,26 +482,26 @@ export default function AdminProductsPage() {
                   </div>
                   <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] p-4 lg:min-w-[220px]">
                     <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FF5A36] text-white"><Tags size={20} /></div>
-                    <div><p className="text-[10px] font-bold uppercase tracking-[0.13em] text-white/50">Current result set</p><p className="mt-1 text-2xl font-black tabular-nums">{loading ? "—" : summary.total.toLocaleString("en-NG")}</p></div>
+                    <div><p className="text-[10px] font-bold uppercase tracking-[0.13em] text-white/50">Current result set</p><p className="mt-1 text-2xl font-black tabular-nums">{loading ? "—" : pagination.totalItems.toLocaleString("en-NG")}</p></div>
                   </div>
                 </div>
               </section>
 
               <section aria-label="Product result summary" className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-                <MetricCard label="Products shown" value={summary.total} caption="Matching current filters" icon={Package} tone="orange" />
-                <MetricCard label="Active shown" value={summary.active} caption="Live within results" icon={CheckCircle2} tone="green" />
-                <MetricCard label="Pending shown" value={summary.pending} caption="Needs review" icon={Clock3} tone="gold" />
-                <MetricCard label="Unavailable shown" value={summary.unavailable} caption="Marked unavailable" icon={AlertCircle} tone="rose" />
+                <MetricCard label="Products on page" value={summary.total} caption="Current page" icon={Package} tone="orange" />
+                <MetricCard label="Active on page" value={summary.active} caption="Live on this page" icon={CheckCircle2} tone="green" />
+                <MetricCard label="Pending on page" value={summary.pending} caption="Needs review" icon={Clock3} tone="gold" />
+                <MetricCard label="Unavailable on page" value={summary.unavailable} caption="Marked unavailable" icon={AlertCircle} tone="rose" />
               </section>
 
               <section className="mb-5 rounded-[22px] border border-[#E9DED3] bg-white p-4 shadow-[0_5px_18px_rgba(70,48,30,0.035)] sm:p-5">
                 <div className="mb-3 flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FFF0E8] text-[#9F2D18]"><SlidersHorizontal size={16} /></span><div><h3 className="text-sm font-black">Find a product</h3><p className="text-[11px] text-[#9A8D82]">Filters update automatically</p></div><span className="ml-auto hidden items-center gap-1.5 text-[10px] font-bold text-[#9A8D82] sm:inline-flex"><Filter size={13} /> CATALOG FILTERS</span></div>
                 <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-[minmax(220px,1fr)_minmax(150px,190px)_minmax(170px,210px)]">
-                  <div className="relative min-w-0"><Search size={17} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#A69A8F]" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product or business name…" aria-label="Search products or businesses" className={`${inputClass} pl-10 pr-10`} />{query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#9A8D82] hover:bg-[#F7F1EB] hover:text-[#9F2D18]"><X size={14} /></button>}</div>
-                  <FilterSelect value={status} onChange={setStatus} label="Product status" options={[["", "All statuses"], ["ACTIVE", "Active"], ["INACTIVE", "Inactive"], ["PENDING", "Pending review"]]} />
-                  <FilterSelect value={availability} onChange={setAvailability} label="Product availability" options={[["", "All availability"], ["AVAILABLE", "Available"], ["ASK_SELLER", "Ask seller"], ["UNAVAILABLE", "Unavailable"]]} />
+                  <div className="relative min-w-0"><Search size={17} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#A69A8F]" /><input type="search" value={query} onChange={(event) => { setPage(1); setQuery(event.target.value); }} placeholder="Search product or business name…" aria-label="Search products or businesses" className={`${inputClass} pl-10 pr-10`} />{query && <button type="button" onClick={() => { setPage(1); setQuery(""); }} aria-label="Clear search" className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#9A8D82] hover:bg-[#F7F1EB] hover:text-[#9F2D18]"><X size={14} /></button>}</div>
+                  <FilterSelect value={status} onChange={(value) => { setPage(1); setStatus(value); }} label="Product status" options={[["", "All statuses"], ["ACTIVE", "Active"], ["INACTIVE", "Inactive"], ["PENDING", "Pending review"]]} />
+                  <FilterSelect value={availability} onChange={(value) => { setPage(1); setAvailability(value); }} label="Product availability" options={[["", "All availability"], ["AVAILABLE", "Available"], ["ASK_SELLER", "Ask seller"], ["UNAVAILABLE", "Unavailable"]]} />
                 </div>
-                {(query || status || availability) && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-[11px] font-semibold text-[#9A8D82]">Active filters:</span>{query && <FilterChip label={`Search: ${query}`} onRemove={() => setQuery("")} />}{status && <FilterChip label={`Status: ${status.toLowerCase()}`} onRemove={() => setStatus("")} />}{availability && <FilterChip label={`Availability: ${availabilityLabel(availability as ProductAvailability).toLowerCase()}`} onRemove={() => setAvailability("")} />}<button type="button" onClick={() => { setQuery(""); setStatus(""); setAvailability(""); }} className="ml-auto text-[11px] font-extrabold text-[#9F2D18] hover:underline">Clear all</button></div>}
+                {(query || status || availability) && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-[11px] font-semibold text-[#9A8D82]">Active filters:</span>{query && <FilterChip label={`Search: ${query}`} onRemove={() => { setPage(1); setQuery(""); }} />}{status && <FilterChip label={`Status: ${status.toLowerCase()}`} onRemove={() => { setPage(1); setStatus(""); }} />}{availability && <FilterChip label={`Availability: ${availabilityLabel(availability as ProductAvailability).toLowerCase()}`} onRemove={() => { setPage(1); setAvailability(""); }} />}<button type="button" onClick={() => { setPage(1); setQuery(""); setStatus(""); setAvailability(""); }} className="ml-auto text-[11px] font-extrabold text-[#9F2D18] hover:underline">Clear all</button></div>}
               </section>
 
               {error && <div role="alert" className="mb-5 flex items-start gap-3 rounded-2xl border border-[#F2C7BC] bg-[#FFF0ED] px-4 py-3.5 text-sm text-[#9F2D18]"><AlertCircle size={18} className="mt-0.5 shrink-0" /><div className="min-w-0 flex-1"><p className="font-bold">Something needs attention</p><p className="mt-0.5 leading-5">{error}</p></div><button type="button" onClick={() => setError("")} aria-label="Dismiss error" className="rounded-lg p-1 hover:bg-white/70"><X size={16} /></button></div>}
@@ -440,11 +509,11 @@ export default function AdminProductsPage() {
 
               <section className="overflow-hidden rounded-[22px] border border-[#E9DED3] bg-white shadow-[0_5px_18px_rgba(70,48,30,0.035)]">
                 <div className="flex flex-col gap-3 border-b border-[#EEE5DC] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F7F1EB] text-[#9F2D18]"><Package size={18} /></div><div className="min-w-0"><h3 className="text-sm font-black">Catalog listings</h3><p className="mt-0.5 text-xs text-[#968A80]">{loading ? "Refreshing listings…" : `${products.length.toLocaleString("en-NG")} matching ${products.length === 1 ? "listing" : "listings"}`}</p></div></div>
+                  <div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F7F1EB] text-[#9F2D18]"><Package size={18} /></div><div className="min-w-0"><h3 className="text-sm font-black">Catalog listings</h3><p className="mt-0.5 text-xs text-[#968A80]">{loading ? "Refreshing listings…" : `${pagination.totalItems.toLocaleString("en-NG")} matching ${pagination.totalItems === 1 ? "listing" : "listings"}`}</p></div></div>
                   <div className="flex items-center gap-2 text-[11px] font-semibold text-[#968A80]"><span className="inline-flex h-2 w-2 rounded-full bg-[#32A36F]" /> Updates are saved to the server</div>
                 </div>
 
-                {loading ? <LoadingState /> : products.length === 0 ? <EmptyState hasFilters={Boolean(query || status || availability)} onClear={() => { setQuery(""); setStatus(""); setAvailability(""); }} /> : <>
+                {loading ? <LoadingState /> : products.length === 0 ? <EmptyState hasFilters={Boolean(query || status || availability)} onClear={() => { setPage(1); setQuery(""); setStatus(""); setAvailability(""); }} /> : <>
                   <div className="hidden overflow-x-auto lg:block">
                     <table className="w-full min-w-[920px] border-collapse text-left">
                       <thead className="bg-[#FCFAF6]"><tr className="border-b border-[#EEE5DC] text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#9A8D82]"><th className="px-5 py-3.5">Product listing</th><th className="px-4 py-3.5">Business</th><th className="px-4 py-3.5">Price</th><th className="px-4 py-3.5">Availability</th><th className="px-4 py-3.5">Status</th><th className="px-5 py-3.5 text-right">Actions</th></tr></thead>
@@ -455,7 +524,42 @@ export default function AdminProductsPage() {
                   <div className="hidden divide-y divide-[#EEE5DC] md:block lg:hidden">{products.map((product) => <ProductWideCard key={product.id} product={product} updating={updatingId === product.id} onUpdate={updateProduct} />)}</div>
                   <div className="divide-y divide-[#EEE5DC] md:hidden">{products.map((product) => <ProductMobileCard key={product.id} product={product} updating={updatingId === product.id} onUpdate={updateProduct} />)}</div>
                 </>}
-                <div className="flex flex-col gap-2 border-t border-[#EEE5DC] bg-[#FFFEFC] px-4 py-3.5 text-[11px] text-[#968A80] sm:flex-row sm:items-center sm:justify-between sm:px-5"><span>Showing all results returned by the current product API.</span><Link href="/admin/businesses" className="inline-flex items-center gap-1.5 font-extrabold text-[#9F2D18] hover:underline">View businesses <ArrowRight size={13} /></Link></div>
+                <div className="flex flex-col gap-3 border-t border-[#EEE5DC] bg-[#FFFEFC] px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#968A80]">
+                    <span>{pagination.totalItems === 0 ? "No products to show" : `Showing ${(pagination.page - 1) * pagination.pageSize + 1}–${Math.min(pagination.page * pagination.pageSize, pagination.totalItems)} of ${pagination.totalItems.toLocaleString("en-NG")} products`}</span>
+                    <label className="inline-flex items-center gap-2 font-semibold">
+                      <span>Rows per page</span>
+                      <select
+                        value={pageSize}
+                        onChange={(event) => { setPage(1); setPageSize(Number(event.target.value)); }}
+                        className="h-9 rounded-lg border border-[#E9DED3] bg-white px-2 text-xs font-bold text-[#62574E] outline-none focus:border-[#FF5A36]"
+                        aria-label="Products per page"
+                      >
+                        {[10, 25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="mr-1 text-[11px] font-semibold text-[#968A80]">Page {pagination.page} of {pagination.totalPages}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPage((current) => Math.max(1, current - 1))}
+                      disabled={loading || pagination.page <= 1}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E9DED3] bg-white px-3 text-xs font-extrabold text-[#62574E] transition hover:border-[#FFB6A4] hover:text-[#9F2D18] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowLeft size={13} /> Previous
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPage((current) => Math.min(pagination.totalPages, current + 1))}
+                      disabled={loading || pagination.page >= pagination.totalPages}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E9DED3] bg-white px-3 text-xs font-extrabold text-[#62574E] transition hover:border-[#FFB6A4] hover:text-[#9F2D18] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Next <ArrowRight size={13} />
+                    </button>
+                    <Link href="/admin/businesses" className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#9F2D18] hover:underline">View businesses <ArrowRight size={13} /></Link>
+                  </div>
+                </div>
               </section>
 
               <footer className="flex flex-col gap-2 py-6 text-[10px] font-semibold text-[#A69A8F] sm:flex-row sm:items-center sm:justify-between"><span>ReMarket · Admin Studio</span><span>Product moderation and availability</span></footer>
@@ -507,17 +611,17 @@ function EmptyState({ hasFilters, onClear }: { hasFilters: boolean; onClear: () 
 
 function ProductRow({ product, updating, onUpdate }: { product: Product; updating: boolean; onUpdate: (product: Product, changes: ProductChanges) => void | Promise<void> }) {
   const locked = Boolean(product.deletedAt || product.business.deletedAt);
-  return <tr className={`transition hover:bg-[#FFFCF8] ${locked ? "bg-[#FCFAF6]" : ""}`}><td className="px-5 py-4"><div className="flex min-w-0 items-center gap-3"><ProductImage product={product} /><div className="min-w-0"><p className="max-w-[260px] truncate text-sm font-extrabold text-[#28221E]">{product.name}</p><p className="mt-1 max-w-[260px] truncate text-[11px] text-[#A1968C]" title={categoryLabel(product)}>{categoryLabel(product)}{product.deletedAt ? " · Deleted" : ""}</p></div></div></td><td className="px-4 py-4"><Link href={`/admin/businesses/${encodeURIComponent(product.business.id)}`} className="block max-w-[200px] truncate text-xs font-extrabold text-[#4D4139] hover:text-[#9F2D18]">{product.business.name}</Link><p className="mt-1 truncate text-[11px] text-[#A1968C]">{product.business.area}</p>{product.business.deletedAt && <p className="mt-1 text-[10px] font-bold text-[#AD3A2A]">Business deleted</p>}</td><td className="whitespace-nowrap px-4 py-4 text-xs font-extrabold text-[#28221E]">{priceLabel(product)}</td><td className="px-4 py-4"><AvailabilityButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></td><td className="px-4 py-4"><StatusButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></td><td className="px-5 py-4"><ProductActions product={product} locked={locked} /></td></tr>;
+  return <tr className={`transition hover:bg-[#FFFCF8] ${locked ? "bg-[#FCFAF6]" : ""}`}><td className="px-5 py-4"><div className="flex min-w-0 items-center gap-3"><ProductImage product={product} /><div className="min-w-0"><p className="max-w-[260px] truncate text-sm font-extrabold text-[#28221E]">{product.name}</p><p className="mt-1 max-w-[260px] truncate text-[11px] text-[#A1968C]" title={categoryLabel(product)}>{categoryLabel(product)}{product.deletedAt ? " · Deleted" : ""}</p></div></div></td><td className="px-4 py-4"><Link href={`/admin/businesses/${encodeURIComponent(product.business.id)}`} className="block max-w-[200px] truncate text-xs font-extrabold text-[#4D4139] hover:text-[#9F2D18]">{product.business.name}</Link><p className="mt-1 truncate text-[11px] text-[#A1968C]">{product.business.area}</p>{product.business.deletedAt && <p className="mt-1 text-[10px] font-bold text-[#AD3A2A]">Business deleted</p>}</td><td className="whitespace-nowrap px-4 py-4"><p className="text-xs font-extrabold text-[#28221E]">{priceLabel(product)}</p>{product.originalPrice !== null && product.price !== null && product.originalPrice > product.price && <p className="mt-1 text-[10px] text-[#A1968C] line-through">₦{product.originalPrice.toLocaleString("en-NG")}</p>}<p className={`mt-1 text-[10px] font-bold ${product.stockQuantity === 0 ? "text-[#AD3A2A]" : "text-[#82766B]"}`}>{inventoryLabel(product)}</p><p className="mt-1 text-[10px] text-[#A1968C]">{product.condition.replaceAll("_", " ").toLowerCase()} · {shippingLabel(product)}</p><p className="mt-1 text-[10px] text-[#A1968C]">{listingDetailsLabel(product)}</p></td><td className="px-4 py-4"><AvailabilityButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></td><td className="px-4 py-4"><StatusButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></td><td className="px-5 py-4"><ProductActions product={product} locked={locked} /></td></tr>;
 }
 
 function ProductWideCard({ product, updating, onUpdate }: { product: Product; updating: boolean; onUpdate: (product: Product, changes: ProductChanges) => void | Promise<void> }) {
   const locked = Boolean(product.deletedAt || product.business.deletedAt);
-  return <article className={`p-4 transition hover:bg-[#FFFCF8] sm:p-5 ${locked ? "bg-[#FCFAF6]" : ""}`}><div className="flex min-w-0 items-start gap-4"><ProductImage product={product} large /><div className="min-w-0 flex-1"><div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="break-words text-sm font-black text-[#28221E]">{product.name}</h3>{product.deletedAt && <RecordBadge label="Deleted product" tone="muted" />}{product.business.deletedAt && <RecordBadge label="Deleted business" tone="rose" />}</div><Link href={`/admin/businesses/${encodeURIComponent(product.business.id)}`} className="mt-1 inline-flex max-w-full items-center gap-1 truncate text-xs font-bold text-[#9F2D18] hover:underline"><Store size={12} />{product.business.name}</Link><p className="mt-1 text-[11px] text-[#9A8D82]">{product.business.area} · {categoryLabel(product)}</p><p className="mt-2 text-sm font-black text-[#9F2D18]">{priceLabel(product)}</p></div><div className="flex flex-wrap gap-2 xl:justify-end"><StatusButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /><AvailabilityButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></div></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#F0E9E2] pt-3"><p className="flex items-center gap-1.5 text-[10px] font-semibold text-[#A1968C]"><Clock3 size={12} /> Updated {formatDate(product.updatedAt)}</p><ProductActions product={product} locked={locked} /></div></div></div></article>;
+  return <article className={`p-4 transition hover:bg-[#FFFCF8] sm:p-5 ${locked ? "bg-[#FCFAF6]" : ""}`}><div className="flex min-w-0 items-start gap-4"><ProductImage product={product} large /><div className="min-w-0 flex-1"><div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="break-words text-sm font-black text-[#28221E]">{product.name}</h3>{product.deletedAt && <RecordBadge label="Deleted product" tone="muted" />}{product.business.deletedAt && <RecordBadge label="Deleted business" tone="rose" />}</div><Link href={`/admin/businesses/${encodeURIComponent(product.business.id)}`} className="mt-1 inline-flex max-w-full items-center gap-1 truncate text-xs font-bold text-[#9F2D18] hover:underline"><Store size={12} />{product.business.name}</Link><p className="mt-1 text-[11px] text-[#9A8D82]">{product.business.area} · {categoryLabel(product)}</p><p className="mt-2 text-sm font-black text-[#9F2D18]">{priceLabel(product)} {product.originalPrice !== null && product.price !== null && product.originalPrice > product.price && <span className="ml-2 text-xs font-medium text-[#A1968C] line-through">₦{product.originalPrice.toLocaleString("en-NG")}</span>}</p><p className="mt-1 text-[10px] text-[#82766B]">{inventoryLabel(product)} · {product.condition.replaceAll("_", " ").toLowerCase()} · {shippingLabel(product)}</p><p className="mt-1 text-[10px] text-[#A1968C]">{listingDetailsLabel(product)}</p></div><div className="flex flex-wrap gap-2 xl:justify-end"><StatusButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /><AvailabilityButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></div></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#F0E9E2] pt-3"><p className="flex items-center gap-1.5 text-[10px] font-semibold text-[#A1968C]"><Clock3 size={12} /> Updated {formatDate(product.updatedAt)}</p><ProductActions product={product} locked={locked} /></div></div></div></article>;
 }
 
 function ProductMobileCard({ product, updating, onUpdate }: { product: Product; updating: boolean; onUpdate: (product: Product, changes: ProductChanges) => void | Promise<void> }) {
   const locked = Boolean(product.deletedAt || product.business.deletedAt);
-  return <article className={`p-4 ${locked ? "bg-[#FCFAF6]" : ""}`}><div className="flex min-w-0 items-start gap-3"><ProductImage product={product} large /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start gap-1.5"><h3 className="min-w-0 flex-1 break-words text-sm font-black text-[#28221E]">{product.name}</h3>{product.deletedAt && <RecordBadge label="Deleted" tone="muted" />}</div><Link href={`/admin/businesses/${encodeURIComponent(product.business.id)}`} className="mt-1 flex min-w-0 items-center gap-1.5 text-xs font-bold text-[#9F2D18]"><Store size={12} className="shrink-0" /><span className="truncate">{product.business.name}</span></Link><p className="mt-1 text-[11px] text-[#9A8D82]">{product.business.area} · {categoryLabel(product)}</p><p className="mt-2 text-base font-black text-[#9F2D18]">{priceLabel(product)}</p></div></div><div className="mt-4 flex flex-wrap gap-2"><StatusButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /><AvailabilityButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></div><div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0E9E2] pt-3"><p className="flex items-center gap-1 text-[10px] font-semibold text-[#A1968C]"><Clock3 size={12} /> {formatDate(product.updatedAt)}</p><ProductActions product={product} locked={locked} /></div></article>;
+  return <article className={`p-4 ${locked ? "bg-[#FCFAF6]" : ""}`}><div className="flex min-w-0 items-start gap-3"><ProductImage product={product} large /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start gap-1.5"><h3 className="min-w-0 flex-1 break-words text-sm font-black text-[#28221E]">{product.name}</h3>{product.deletedAt && <RecordBadge label="Deleted" tone="muted" />}</div><Link href={`/admin/businesses/${encodeURIComponent(product.business.id)}`} className="mt-1 flex min-w-0 items-center gap-1.5 text-xs font-bold text-[#9F2D18]"><Store size={12} className="shrink-0" /><span className="truncate">{product.business.name}</span></Link><p className="mt-1 text-[11px] text-[#9A8D82]">{product.business.area} · {categoryLabel(product)}</p><p className="mt-2 text-base font-black text-[#9F2D18]">{priceLabel(product)} {product.originalPrice !== null && product.price !== null && product.originalPrice > product.price && <span className="ml-2 text-xs font-medium text-[#A1968C] line-through">₦{product.originalPrice.toLocaleString("en-NG")}</span>}</p><p className="mt-1 text-[10px] text-[#82766B]">{inventoryLabel(product)} · {product.condition.replaceAll("_", " ").toLowerCase()}</p><p className="mt-1 text-[10px] text-[#A1968C]">{listingDetailsLabel(product)}</p></div></div><div className="mt-4 flex flex-wrap gap-2"><StatusButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /><AvailabilityButton product={product} updating={updating} locked={locked} onUpdate={onUpdate} /></div><div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0E9E2] pt-3"><p className="flex items-center gap-1 text-[10px] font-semibold text-[#A1968C]"><Clock3 size={12} /> {formatDate(product.updatedAt)}</p><ProductActions product={product} locked={locked} /></div></article>;
 }
 
 function ProductImage({ product, large = false }: { product: Product; large?: boolean }) {

@@ -13,10 +13,11 @@ export function verifyShipbubbleWebhookSignature(
   rawBody: Buffer,
   suppliedSignature: string | null,
 ): boolean {
-  const secret =
-    process.env.SHIPBUBBLE_WEBHOOK_SECRET?.trim() ||
-    process.env.SHIPBUBBLE_API_KEY?.trim() ||
-    "";
+  // Do not silently fall back to the Shipbubble API credential. Configure a
+  // dedicated webhook signing secret. If the provider confirms that its
+  // account uses the API key for signing, set that same credential explicitly
+  // as SHIPBUBBLE_WEBHOOK_SECRET after confirming the provider contract.
+  const secret = process.env.SHIPBUBBLE_WEBHOOK_SECRET?.trim() || "";
 
   if (!secret || !suppliedSignature) return false;
 

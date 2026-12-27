@@ -6,7 +6,6 @@ import { getSession, signIn } from "next-auth/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  ArrowLeft,
   ArrowRight,
   CircleAlert,
   Eye,
@@ -14,8 +13,9 @@ import {
   LoaderCircle,
   LockKeyhole,
   Mail,
-  Store,
 } from "lucide-react";
+
+import AuthLayout from "@/components/storefront/AuthLayout";
 
 /**
  * Keep post-login navigation on this ReMarket origin. By default, a buyer
@@ -217,48 +217,22 @@ function BuyerLoginContent() {
   }
 
   return (
-    <main className="rm-storefront flex min-h-dvh flex-col">
-      <header className="border-b border-[var(--rm-border)] bg-white shadow-[var(--rm-shadow-header)]">
-        <div className="rm-container flex min-h-[64px] items-center justify-between gap-4">
-          <Link href="/" className="rm-brand" aria-label="ReMarket home">
-            <span className="rm-brand-mark" aria-hidden="true">
-              <Store className="h-[18px] w-[18px]" strokeWidth={2} />
-            </span>
-            <span>
-              Re<span className="text-[var(--rm-coral)]">Market</span>
-            </span>
-          </Link>
-
-          <Link href="/" className="rm-text-link">
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Back to home</span>
-          </Link>
-        </div>
-      </header>
-
-      <section className="flex flex-1 items-start justify-center px-4 py-8 sm:items-center sm:px-6 sm:py-12">
-        <div className="w-full max-w-[460px]">
-          <div className="rm-panel overflow-hidden shadow-[var(--rm-shadow-card)]">
-            <div className="border-b border-[var(--rm-border)] px-5 py-6 sm:px-7 sm:py-7">
-              <p className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-[var(--rm-coral-dark)]">
-                Buyer account
-              </p>
-              <h1 className="text-[25px] font-bold leading-tight tracking-[-0.035em] text-[var(--rm-ink)] sm:text-[28px]">
-                Welcome back
-              </h1>
-              <p className="mt-2 text-sm leading-6 text-[var(--rm-muted)]">
-                Sign in to leave ratings and reviews.
-              </p>
+    <AuthLayout>
+          <div className="rm2-auth-card">
+            <div className="mb-6">
+              <p className="rm2-eyebrow">Buyer account</p>
+              <h1 className="rm2-auth-title">Welcome back</h1>
+              <p className="rm2-auth-sub">Sign in to check out, track orders and keep your saved products.</p>
             </div>
 
-            <div className="px-5 py-6 sm:px-7 sm:py-7">
+            <div>
               <form
                 onSubmit={submit}
                 aria-busy={loading}
                 className="space-y-5"
               >
                 <div>
-                  <label htmlFor="email" className="rm-field-label">
+                  <label htmlFor="email" className="rm2-label mb-1.5 block">
                     Email address
                   </label>
                   <div className="relative">
@@ -284,13 +258,13 @@ function BuyerLoginContent() {
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
-                      className="rm-input pl-10"
+                      className="rm2-input" style={{ paddingLeft: 42 }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="password" className="rm-field-label">
+                  <label htmlFor="password" className="rm2-label mb-1.5 block">
                     Password
                   </label>
                   <div className="relative">
@@ -313,7 +287,7 @@ function BuyerLoginContent() {
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
-                      className="rm-input pl-10 pr-12"
+                      className="rm2-input" style={{ paddingLeft: 42, paddingRight: 48 }}
                     />
                     <button
                       type="button"
@@ -325,7 +299,7 @@ function BuyerLoginContent() {
                         showPassword ? "Hide password" : "Show password"
                       }
                       aria-pressed={showPassword}
-                      className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-[var(--rm-muted)] hover:bg-[var(--rm-surface-muted)] hover:text-[var(--rm-ink)] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full text-[var(--rm2-muted)] hover:bg-[#f2f4f7] hover:text-[var(--rm2-ink)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {showPassword ? (
                         <EyeOff
@@ -346,7 +320,7 @@ function BuyerLoginContent() {
                   <div
                     role="alert"
                     aria-live="polite"
-                    className="flex items-start gap-2.5 rounded-[var(--rm-radius-md)] border border-[#fecaca] bg-[var(--rm-red-bg)] px-3.5 py-3 text-sm text-[var(--rm-red)]"
+                    className="rm2-notice" data-tone="error"
                   >
                     <CircleAlert
                       aria-hidden="true"
@@ -359,7 +333,7 @@ function BuyerLoginContent() {
                 {showVerificationHelp && (
                   <Link
                     href={`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`}
-                    className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--rm-coral-dark)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)]"
+                    className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--rm2-orange-700)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rm-coral)]"
                   >
                     Open email verification and resend page
                   </Link>
@@ -368,7 +342,7 @@ function BuyerLoginContent() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="rm-button rm-button-primary min-h-[46px] w-full disabled:cursor-not-allowed disabled:opacity-60"
+                  className="rm2-btn rm2-btn-primary rm2-btn-lg rm2-btn-block"
                 >
                   {loading ? (
                     <>
@@ -391,16 +365,17 @@ function BuyerLoginContent() {
               </form>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold">
-                <Link href={`/verify-email?email=${encodeURIComponent(email.trim())}&role=BUYER`} className="text-[var(--rm-coral-dark)] hover:underline">Resend verification email</Link>
-                <Link href="/forgot-password" className="text-[var(--rm-coral-dark)] hover:underline">Forgot password?</Link>
+                <Link href={`/verify-email?email=${encodeURIComponent(email.trim())}&role=BUYER`} className="text-[var(--rm2-orange-700)] hover:underline">Resend verification email</Link>
+                <Link href="/forgot-password" className="text-[var(--rm2-orange-700)] hover:underline">Forgot password?</Link>
               </div>
 
-              <div className="mt-6 border-t border-[var(--rm-border)] pt-5 text-center">
-                <p className="text-sm text-[var(--rm-muted)]">
+              <div className="mt-6">
+                <p className="rm2-divider mb-4">New to ReMarket?</p>
+                <p className="text-center text-sm text-[var(--rm2-muted)]">
                   Don&apos;t have a buyer account?{" "}
                   <Link
                     href="/buyer/signup"
-                    className="font-bold text-[var(--rm-coral-dark)] hover:text-[var(--rm-coral)] hover:underline hover:underline-offset-2"
+                    className="font-bold text-[var(--rm2-orange-700)] hover:text-[var(--rm-coral)] hover:underline hover:underline-offset-2"
                   >
                     Create one
                   </Link>
@@ -409,12 +384,7 @@ function BuyerLoginContent() {
             </div>
           </div>
 
-          <p className="mt-5 text-center text-xs text-[var(--rm-muted)]">
-            ReMarket · Discover products from businesses around you.
-          </p>
-        </div>
-      </section>
-    </main>
+    </AuthLayout>
   );
 }
 

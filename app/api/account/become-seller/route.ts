@@ -48,6 +48,8 @@ export async function POST() {
       select: {
         id: true,
         role: true,
+        accountStatus: true,
+        emailVerifiedAt: true,
       },
     });
 
@@ -55,6 +57,20 @@ export async function POST() {
       return jsonNoStore(
         { error: "Your account could not be found." },
         404
+      );
+    }
+
+    if (user.role !== "ADMIN" && user.accountStatus !== "ACTIVE") {
+      return jsonNoStore(
+        { error: "Your account is not active." },
+        403
+      );
+    }
+
+    if (user.role !== "ADMIN" && !user.emailVerifiedAt) {
+      return jsonNoStore(
+        { error: "Verify your email address before switching to a seller account." },
+        403
       );
     }
 

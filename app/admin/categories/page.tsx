@@ -34,7 +34,6 @@ import {
   Layers3,
   LoaderCircle,
   MapPin,
-  Megaphone,
   Package,
   Pencil,
   Plus,
@@ -491,9 +490,6 @@ export default function AdminCategoriesPage() {
                   </Link>
                 );
               })}
-              <Link href="/admin/requests" className="flex items-center gap-3 rounded-xl px-3 py-3 text-[13px] font-semibold text-[#665E57] transition hover:bg-[#F7F2EC]">
-                <Megaphone className="h-[17px] w-[17px]" />Buyer requests
-              </Link>
             </nav>
           </div>
           <div className="mt-auto p-4">

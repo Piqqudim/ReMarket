@@ -17,7 +17,6 @@ import {
   Check,
   ChevronRight,
   CircleHelp,
-  ClipboardList,
   Eye,
   LayoutDashboard,
   Loader2,
@@ -36,12 +35,17 @@ import {
 } from "lucide-react";
 
 import ProductImageUpload from "@/components/ProductImageUpload";
+import ItemSpecificsEditor, {
+  attributesFromRows,
+  type SpecificRow,
+} from "@/components/product/ItemSpecificsEditor";
 import {
   DEFAULT_CATEGORIES,
   mergeCategories,
   type ApiCategory,
   type ReMarketCategory,
 } from "@/lib/categories";
+import { suggestedSpecifics } from "@/lib/item-specifics-shared";
 
 type ProductAvailability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 type ProductStatus = "ACTIVE" | "INACTIVE" | "PENDING";
@@ -67,7 +71,6 @@ const ADMIN_NAV = [
   { label: "Businesses", href: "/admin/businesses", icon: Store },
   { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
-  { label: "Requests", href: "/admin/requests", icon: ClipboardList },
   { label: "Content", href: "/admin/content", icon: Megaphone },
 ];
 
@@ -153,6 +156,13 @@ export default function NewProductPage() {
   const [status, setStatus] = useState<ProductStatus>("ACTIVE");
   const [keywords, setKeywords] = useState("");
   const [images, setImages] = useState<string[]>([]);
+  const [stockQuantity, setStockQuantity] = useState("");
+  const [shippingWeightKg, setShippingWeightKg] = useState("");
+  const [shippingLengthCm, setShippingLengthCm] = useState("");
+  const [shippingWidthCm, setShippingWidthCm] = useState("");
+  const [shippingHeightCm, setShippingHeightCm] = useState("");
+  const [condition, setCondition] = useState("NEW");
+  const [specifics, setSpecifics] = useState<SpecificRow[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -326,6 +336,48 @@ export default function NewProductPage() {
       setError("Original price must be greater than the selling price.");
       return;
     }
+
+    const parsedStockQuantity = stockQuantity.trim() ? Number(stockQuantity.trim()) : null;
+    if (parsedStockQuantity !== null && (
+      !Number.isSafeInteger(parsedStockQuantity) ||
+      parsedStockQuantity < 0 ||
+      parsedStockQuantity > maxPriceValue
+    )) {
+      setError("Stock quantity must be a whole number of zero or more.");
+      return;
+    }
+
+    const rawShippingValues = [
+      shippingWeightKg,
+      shippingLengthCm,
+      shippingWidthCm,
+      shippingHeightCm,
+    ];
+    const parsedShippingValues = rawShippingValues.map((value) => value.trim() ? Number(value.trim()) : null);
+    if (parsedShippingValues.some((value) => value !== null && (!Number.isFinite(value) || value <= 0 || value > 1000))) {
+      setError("Package weight and dimensions must be positive numbers no greater than 1,000.");
+      return;
+    }
+    const hasAnyShipping = parsedShippingValues.some((value) => value !== null);
+    const hasCompleteShipping = parsedShippingValues.every((value) => value !== null);
+    if (hasAnyShipping && !hasCompleteShipping) {
+      setError("Enter all four package measurements, or leave all four empty.");
+      return;
+    }
+    if (availability === "AVAILABLE" && parsedPrice !== null && parsedPrice > 0 && !hasCompleteShipping) {
+      setError("Add all four package measurements before marking a fixed-price product as Available.");
+      return;
+    }
+
+    if (
+      keywordList.length > 30 ||
+      keywordList.some((keyword) => keyword.length > 80) ||
+      keywordList.reduce((total, keyword) => total + keyword.length, 0) > 1500
+    ) {
+      setError("Add up to 30 keywords. Each keyword can contain up to 80 characters, with 1,500 characters combined.");
+      return;
+    }
+
     const selectedCategoryId = usingCategoryFallback ? null : categoryId.trim() || null;
     setSaving(true);
 
@@ -346,6 +398,13 @@ export default function NewProductPage() {
           status,
           keywords: keywordList,
           images,
+          stockQuantity: parsedStockQuantity,
+          shippingWeightKg: parsedShippingValues[0],
+          shippingLengthCm: parsedShippingValues[1],
+          shippingWidthCm: parsedShippingValues[2],
+          shippingHeightCm: parsedShippingValues[3],
+          condition,
+          attributes: attributesFromRows(specifics),
         }),
       });
 
@@ -574,6 +633,11 @@ export default function NewProductPage() {
                     )}
                     <p className="mt-1 text-[10px] leading-5 text-[#94877C]">Leave the original price blank when the product is not discounted. The selling price is the amount used for purchase calculations.</p>
                   </div>
+                  <div className="min-w-0 sm:col-span-2">
+                    <FieldLabel optional>Available stock quantity</FieldLabel>
+                    <input type="number" min={0} step={1} inputMode="numeric" value={stockQuantity} onChange={(event) => setStockQuantity(event.target.value)} disabled={businessDeleted || saving} placeholder="Leave blank to disable stock tracking" className="mt-2 h-12 w-full min-w-0 rounded-xl border border-[#E7DED4] bg-white px-3.5 text-sm outline-none focus:border-[#FF8D70] focus:ring-4 focus:ring-[#FF5A36]/10 disabled:bg-[#F5F1EB]" />
+                    <p className="mt-1.5 text-[10px] leading-5 text-[#A49A90]">Leave blank when inventory is not tracked. Enter 0 when the product is out of stock.</p>
+                  </div>
                 </div>
               </section>
 
@@ -616,6 +680,35 @@ export default function NewProductPage() {
                     {keywordList.length > 0 ? keywordList.slice(0, 12).map((keyword, index) => <span key={`${keyword}-${index}`} className="rounded-full border border-[#E9DED4] bg-[#FAF6F0] px-2.5 py-1 text-[10px] font-medium text-[#75685F]">{keyword}</span>) : <span className="text-[10px] text-[#AA9D91]">Your keywords will appear here as you type.</span>}
                   </div>
                 </div>
+              </section>
+
+              <section className="space-y-4">
+                <ItemSpecificsEditor
+                  condition={condition}
+                  rows={specifics}
+                  suggestions={suggestedSpecifics(selectedCategory?.name ?? null)}
+                  disabled={businessDeleted || saving}
+                  onConditionChange={setCondition}
+                  onRowsChange={setSpecifics}
+                />
+              </section>
+
+              <section className="rounded-[22px] border border-[#E7DED4] bg-[#FFFDFC] p-4 shadow-[0_4px_14px_rgba(46,36,31,0.025)] sm:p-6">
+                <SectionTitle number="06" title="Package & delivery" description="Enter the measurements of the packaged item. These details are used to calculate courier delivery." icon={Package} />
+                <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {([
+                    ["Package weight (kg)", shippingWeightKg, setShippingWeightKg, "e.g. 1.2", "0.01"],
+                    ["Package length (cm)", shippingLengthCm, setShippingLengthCm, "e.g. 30", "0.1"],
+                    ["Package width (cm)", shippingWidthCm, setShippingWidthCm, "e.g. 20", "0.1"],
+                    ["Package height (cm)", shippingHeightCm, setShippingHeightCm, "e.g. 10", "0.1"],
+                  ] as const).map(([label, value, setter, placeholder, step]) => (
+                    <div key={label} className="min-w-0">
+                      <FieldLabel optional>{label}</FieldLabel>
+                      <input type="number" min={step} max={1000} step={step} value={value} onChange={(event) => setter(event.target.value)} disabled={businessDeleted || saving} placeholder={placeholder} className="mt-2 h-12 w-full min-w-0 rounded-xl border border-[#E7DED4] bg-white px-3.5 text-sm outline-none focus:border-[#FF8D70] focus:ring-4 focus:ring-[#FF5A36]/10 disabled:bg-[#F5F1EB]" />
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-[10px] leading-5 text-[#A49A90]">Enter all four measurements or leave all four blank. A fixed-price product marked Available needs complete package measurements.</p>
               </section>
 
               {/* Form actions */}

@@ -307,7 +307,7 @@ export async function GET() {
               payments: {
                 where: {
                   provider: "PAYSTACK",
-                  status: "SUCCESS",
+                  status: { in: ["SUCCESS", "PARTIALLY_REFUNDED"] },
                   paidAt: {
                     not: null,
                   },

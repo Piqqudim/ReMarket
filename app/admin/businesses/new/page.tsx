@@ -54,7 +54,6 @@ const ADMIN_NAV = [
   { label: "Businesses", href: "/admin/businesses", icon: Store },
   { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
-  { label: "Requests", href: "/admin/requests", icon: FileText },
   { label: "Content studio", href: "/admin/content", icon: Megaphone },
 ];
 

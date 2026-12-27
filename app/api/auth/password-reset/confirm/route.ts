@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkPublicRateLimit } from "@/lib/rate-limit";
+import { readTextBodyLimited } from "@/lib/request-body";
 import { hashUserPassword } from "@/lib/password-hashing";
 import { prisma } from "@/lib/prisma";
 import { hashAccountSecurityToken } from "@/lib/account-security";
@@ -12,8 +14,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(request: NextRequest) {
+  const limit = checkPublicRateLimit(request, "account-security-confirm");
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many reset attempts. Please try again shortly." },
+      { status: 429, headers: { ...Object.fromEntries(limit.headers.entries()), "Cache-Control": "no-store", "Retry-After": String(limit.retryAfterSeconds) } },
+    );
+  }
+
+  const bodyResult = await readTextBodyLimited(request, 8 * 1024);
+  if (!bodyResult.ok) {
+    return NextResponse.json(
+      { error: bodyResult.reason === "too_large" ? "Request body is too large." : "Invalid request." },
+      { status: bodyResult.reason === "too_large" ? 413 : 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   let body: unknown;
-  try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400 }); }
+  try { body = JSON.parse(bodyResult.text); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
   if (!isRecord(body) || typeof body.token !== "string" || typeof body.password !== "string") {
     return NextResponse.json({ error: "A valid reset token and new password are required." }, { status: 400 });
   }

@@ -5,11 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "@/lib/client-auth";
 import {
-  CalendarClock,
   Bell,
+  Activity,
   CreditCard,
   ChevronRight,
-  ClipboardList,
   FileText,
   LayoutDashboard,
   LogOut,
@@ -28,6 +27,7 @@ import {
   Users,
   Wallet,
   X,
+  ShieldAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -57,13 +57,15 @@ const NAV_GROUPS: Array<{
     items: [
       { label: "Payments", href: "/admin/payments", icon: CreditCard },
       { label: "Settlements", href: "/admin/settlements", icon: Wallet },
+      { label: "Reconciliation", href: "/admin/finance/reconciliation", icon: Activity },
+      { label: "Disputes", href: "/admin/disputes", icon: ShieldAlert },
     ],
   },
   {
     label: "Operations",
     items: [
+      { label: "Operations overview", href: "/admin/operations", icon: Activity },
       { label: "Delivery", href: "/admin/delivery", icon: Truck },
-      { label: "Buyer requests", href: "/admin/requests", icon: ClipboardList },
       { label: "Announcements", href: "/admin/announcements", icon: Megaphone },
       { label: "Notification deliveries", href: "/admin/notification-deliveries", icon: Bell },
       { label: "Content", href: "/admin/content", icon: FileText },
@@ -75,7 +77,6 @@ const NAV_GROUPS: Array<{
       { label: "Audit logs", href: "/admin/audit-logs", icon: ShieldCheck },
       { label: "Deletion requests", href: "/admin/business-deletion-requests", icon: Trash2 },
       { label: "Claim records", href: "/admin/claims", icon: Store },
-      { label: "Legacy booking records", href: "/admin/bookings", icon: CalendarClock },
     ],
   },
 ];

@@ -77,7 +77,6 @@ const ADMIN_NAV = [
   { label: "Overview", href: "/admin", icon: LayoutDashboard },
   { label: "Businesses", href: "/admin/businesses", icon: Store },
   { label: "Products", href: "/admin/products", icon: Package },
-  { label: "Requests", href: "/admin/requests", icon: ClipboardList },
   { label: "Content", href: "/admin/content", icon: Megaphone },
   { label: "Claims", href: "/admin/claims", icon: UserRound },
   { label: "Deletion", href: "/admin/business-deletion-requests", icon: Trash2 },
@@ -417,8 +416,8 @@ export default function AdminClaimsPage() {
           {[
             ADMIN_NAV[0],
             ADMIN_NAV[1],
+            ADMIN_NAV[4],
             ADMIN_NAV[5],
-            ADMIN_NAV[6],
           ].map((item) => { const Icon = item.icon; const active = item.href === "/admin/claims"; const label = item.href === "/admin/business-deletion-requests" ? "Deletion" : item.label; return <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} className={`flex min-h-[46px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 text-center text-[10px] font-black transition ${active ? "bg-[#17202A] text-white" : "text-[#6F675F] hover:bg-[#FFF0E8]"}`}><Icon className="h-4 w-4 shrink-0" /><span className="max-w-full truncate leading-tight">{label}</span></Link>; })}
         </div>
       </nav>

@@ -6,20 +6,17 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
   LoaderCircle,
   Package,
-  PackageOpen,
   RefreshCw,
   ShoppingBag,
   Store,
   Trash2,
   Truck,
-  XCircle,
 } from "lucide-react";
 
-import SiteHeader from "@/components/layout/SiteHeader";
-import MobileBottomNav from "@/components/layout/MobileBottomNav";
+import StorefrontShell from "@/components/layout/StorefrontShell";
+import { EmptyState, ErrorState, Notice, PageHeading } from "@/components/storefront/ui";
 import CartItem, { type CartItemData } from "@/components/cart/CartItem";
 import CartSummary from "@/components/cart/CartSummary";
 
@@ -156,6 +153,10 @@ function parseCartResponse(value: unknown): CartResponse | null {
   };
 }
 
+function formatNaira(amount: number): string {
+  return `₦${amount.toLocaleString("en-NG", { maximumFractionDigits: 0 })}`;
+}
+
 function calculateLineTotal(item: CartItemData, quantity: number): number | null {
   if (item.unitPrice === null) return null;
   const total = item.unitPrice * quantity;
@@ -197,7 +198,6 @@ export default function CartPage() {
   );
   const unavailableCount = useMemo(() => items.filter((item) => !item.purchasable).length, [items]);
   const sellerCount = useMemo(() => new Set(items.map((item) => item.business.id)).size, [items]);
-  const totalProductLines = items.length;
   const hasPendingQuantity = Object.keys(pendingQuantityIds).length > 0;
 
   const groupedItems = useMemo(() => {
@@ -459,208 +459,155 @@ export default function CartPage() {
     }
   }, [busyItemId, clearingCart, commitItems, hasPendingQuantity, router]);
 
+  const isEmpty = items.length === 0;
+  const canCheckout = !isEmpty && unavailableCount === 0 && Number.isSafeInteger(subtotal) && subtotal > 0 && !hasPendingQuantity;
+
   if (loading) {
     return (
-      <>
-        <SiteHeader searchMode="PRODUCTS" />
-        <main className="flex min-h-[60vh] items-center justify-center bg-white px-4 pb-24">
-          <div role="status" className="flex items-center gap-3 text-sm text-[#62574E]">
-            <LoaderCircle className="h-5 w-5 animate-spin text-[#FF5A36]" />
-            Loading your cart…
+      <StorefrontShell footer="compact" cartDrawer={false}>
+        <PageHeading title="Your cart" subtitle="Loading your cart…" />
+        <div className="rm2-cart-layout" role="status" aria-busy="true" aria-label="Loading your cart">
+          <div className="rm2-panel">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div key={index} className="rm2-line">
+                <span className="rm2-line-img rm2-shimmer" />
+                <div className="rm2-line-body gap-2">
+                  <span className="rm2-shimmer block h-4 w-3/4 rounded-lg" />
+                  <span className="rm2-shimmer block h-4 w-24 rounded-lg" />
+                  <span className="rm2-shimmer mt-auto block h-8 w-28 rounded-full" />
+                </div>
+              </div>
+            ))}
           </div>
-        </main>
-        <MobileBottomNav />
-      </>
+          <span className="rm2-shimmer block h-[260px] rounded-[20px]" />
+        </div>
+      </StorefrontShell>
     );
   }
 
-  const isEmpty = items.length === 0;
-
   return (
-    <>
-      <SiteHeader searchMode="PRODUCTS" />
-      <main id="main-content" className="min-h-dvh overflow-x-clip bg-[#FFFDFC] pb-28 text-[#17202A] lg:pb-10">
-        <div className="mx-auto max-w-[1440px] px-3 pb-10 pt-4 sm:px-5 sm:pt-6 lg:px-8">
-          <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-2 text-[11px] text-[#81766D]">
-            <Link href="/" className="hover:text-[#9F2D18]">Home</Link>
-            <span aria-hidden="true">/</span>
-            <Link href="/shop" className="hover:text-[#9F2D18]">Shop</Link>
-            <span aria-hidden="true">/</span>
-            <span className="font-semibold text-[#17202A]">Shopping cart</span>
-          </nav>
+    <StorefrontShell footer="compact" cartDrawer={false} stickyBar={!isEmpty}>
+      <PageHeading
+        crumbs={[{ label: "Home", href: "/" }, { label: "Cart" }]}
+        title={<>Your cart{!isEmpty && <span className="ml-2 align-middle text-[15px] font-bold text-[var(--rm2-muted)]">({itemCount})</span>}</>}
+        subtitle={isEmpty ? undefined : `${itemCount} ${itemCount === 1 ? "item" : "items"} from ${sellerCount} ${sellerCount === 1 ? "seller" : "sellers"}`}
+        actions={
+          !isEmpty ? (
+            <>
+              <button
+                type="button"
+                onClick={refreshCart}
+                disabled={refreshing || clearingCart || busyItemId !== null || hasPendingQuantity}
+                className="rm2-btn rm2-btn-quiet rm2-btn-sm"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Refresh
+              </button>
+              <button
+                type="button"
+                onClick={clearCart}
+                disabled={clearingCart || busyItemId !== null || hasPendingQuantity}
+                className="rm2-btn rm2-btn-quiet rm2-btn-sm"
+              >
+                {clearingCart ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />} Clear cart
+              </button>
+            </>
+          ) : undefined
+        }
+      />
 
-          <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-[#EAE6DF] pb-5">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-[#17202A] sm:text-3xl">Shopping cart</h1>
-              <p className="mt-1 text-xs text-[#756B61] sm:text-sm">
-                {isEmpty ? "Your selected products will appear here." : `${itemCount} ${itemCount === 1 ? "item" : "items"} from ${sellerCount} ${sellerCount === 1 ? "seller" : "sellers"}`}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {!isEmpty && (
-                <button
-                  type="button"
-                  onClick={refreshCart}
-                  disabled={refreshing || clearingCart || busyItemId !== null || hasPendingQuantity}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#E5DED6] bg-white px-3 py-2 text-xs font-semibold text-[#62574E] hover:border-[#FFB39F] hover:text-[#9F2D18] disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                  Refresh
-                </button>
-              )}
-              <Link href="/shop" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#FF5A36] px-4 py-2 text-xs font-bold text-white hover:bg-[#E94E2C]">
-                Continue shopping <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-          </div>
+      <div className="rm2-stack">
+        {error && <Notice tone="error" onDismiss={() => setError("")}>{error}</Notice>}
+        {feedback && <Notice tone="success" onDismiss={() => setFeedback("")}>{feedback}</Notice>}
+        {unavailableCount > 0 && !isEmpty && (
+          <Notice tone="warning">
+            <strong>Some products are unavailable.</strong> {unavailableCount} {unavailableCount === 1 ? "product is" : "products are"} left out of your total. Remove {unavailableCount === 1 ? "it" : "them"} to check out.
+          </Notice>
+        )}
 
-          {refreshing && (
-            <div role="status" className="mb-3 flex items-center gap-2 text-[11px] text-[#756B61]">
-              <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#FF5A36]" />Refreshing cart in the background…
-            </div>
-          )}
-          {error && (
-            <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-xs text-red-700">
-              <span>{error}</span>
-              <button type="button" onClick={() => setError("")} aria-label="Dismiss error" className="shrink-0 rounded p-1 hover:bg-red-100">×</button>
-            </div>
-          )}
-          {feedback && (
-            <div role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-xs text-green-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />{feedback}
-              <button type="button" onClick={() => setFeedback("")} aria-label="Dismiss message" className="ml-auto rounded p-1 hover:bg-green-100">×</button>
-            </div>
-          )}
-
-          {unavailableCount > 0 && !isEmpty && (
-            <div className="mb-4 flex items-start gap-3 rounded-lg border border-[#F0D7B3] bg-[#FFFAEC] px-4 py-3">
-              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#96610D]" />
-              <div>
-                <p className="text-xs font-bold text-[#79500E]">Some products are unavailable</p>
-                <p className="mt-1 text-[11px] leading-5 text-[#8B6A2B]">{unavailableCount} {unavailableCount === 1 ? "product is" : "products are"} excluded from your payable subtotal. Remove them or check back with the seller.</p>
-              </div>
-            </div>
-          )}
-
-          {isEmpty ? (
-            <section className="mx-auto max-w-2xl border-y border-[#EAE6DF] bg-white px-4 py-14 text-center sm:py-16">
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF1ED] text-[#9F2D18]">
-                <PackageOpen className="h-8 w-8" />
-              </div>
-              <h2 className="mt-5 text-xl font-bold text-[#17202A]">{error ? "Your cart couldn't be loaded" : "Your cart is empty"}</h2>
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#756B61]">
-                {error ? "Check your connection and try loading your cart again." : "Find something you like from businesses nearby and add it to your cart."}
-              </p>
-              {error ? (
-                <button type="button" onClick={refreshCart} className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#FF5A36] px-5 py-3 text-xs font-bold text-white hover:bg-[#E94E2C]">
-                  <RefreshCw className="h-4 w-4" /> Try again
-                </button>
-              ) : (
-                <Link href="/shop" className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#FF5A36] px-5 py-3 text-xs font-bold text-white hover:bg-[#E94E2C]">
-                  <ShoppingBag className="h-4 w-4" /> Start shopping <ArrowRight className="h-4 w-4" />
-                </Link>
-              )}
-            </section>
+        {isEmpty ? (
+          error ? (
+            <ErrorState title="Your cart couldn’t be loaded" message="Check your connection and try again." onRetry={refreshCart} />
           ) : (
-            <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_370px] xl:gap-8">
-              <section className="min-w-0">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <h2 className="text-base font-bold text-[#17202A]">Your items <span className="ml-1 text-xs font-medium text-[#81766D]">({totalProductLines})</span></h2>
-                  <button
-                    type="button"
-                    onClick={clearCart}
-                    disabled={clearingCart || busyItemId !== null || hasPendingQuantity}
-                    className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2.5 text-[11px] font-semibold text-[#756B61] hover:bg-[#FFF1ED] hover:text-[#9F2D18] disabled:opacity-40"
-                  >
-                    {clearingCart ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                    Clear cart
-                  </button>
-                </div>
-
-                {hasPendingQuantity && (
-                  <div role="status" className="mb-3 flex items-center gap-2 text-[10px] text-[#756B61]">
-                    <LoaderCircle className="h-3 w-3 animate-spin text-[#FF5A36]" /> Saving quantity changes…
-                  </div>
-                )}
-
-                <div className="space-y-4">
-                  {groupedItems.map((group) => (
-                    <section key={group.businessId} className="overflow-hidden border border-[#EAE6DF] bg-white">
-                      <div className="flex items-center justify-between gap-3 border-b border-[#EEE9E3] bg-[#FCFAF7] px-3 py-3 sm:px-4">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#FFF1ED] text-[#9F2D18]"><Store className="h-4 w-4" /></div>
-                          <div className="min-w-0">
-                            <p className="text-[9px] uppercase tracking-wide text-[#91877E]">Seller</p>
-                            <h3 className="truncate text-xs font-bold text-[#292522]">{group.businessName}</h3>
-                          </div>
-                        </div>
-                        <span className="shrink-0 text-[10px] font-medium text-[#81766D]">{group.items.length} {group.items.length === 1 ? "product" : "products"}</span>
-                      </div>
-                      <div className="divide-y divide-[#F0ECE7] px-3 sm:px-4">
-                        {group.items.map((item) => (
-                          <div key={item.id} className="py-3 first:pt-3 last:pb-3">
-                            <CartItem
-                              item={item}
-                              busy={busyItemId === item.id || clearingCart}
-                              quantityPending={Boolean(pendingQuantityIds[item.id])}
-                              onQuantityChange={updateQuantity}
-                              onRemove={removeItem}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </section>
+            <EmptyState
+              icon={<ShoppingBag />}
+              title="Your cart is empty"
+              body="Find something you like from businesses near you and add it here."
+              action={
+                <>
+                  <Link href="/shop" className="rm2-btn rm2-btn-primary">Start shopping <ArrowRight className="h-4 w-4" /></Link>
+                  <Link href="/saved" className="rm2-btn rm2-btn-ghost">View saved</Link>
+                </>
+              }
+            />
+          )
+        ) : (
+          <div className="rm2-cart-layout">
+            <div className="rm2-stack min-w-0">
+              {groupedItems.map((group) => (
+                <section key={group.businessId} className="rm2-panel overflow-hidden rm2-fade-in" aria-label={`Items from ${group.businessName}`}>
+                  <header className="rm2-store-head">
+                    <span className="rm2-store-icon"><Store aria-hidden="true" /></span>
+                    <h2 className="rm2-store-name">
+                      {group.businessId !== "unavailable-business" ? (
+                        <Link href={`/seller/${encodeURIComponent(group.businessId)}`}>{group.businessName}</Link>
+                      ) : group.businessName}
+                    </h2>
+                    <span className="text-[12px] font-semibold text-[var(--rm2-muted)]">
+                      {group.items.length} {group.items.length === 1 ? "item" : "items"}
+                    </span>
+                  </header>
+                  {group.items.map((item) => (
+                    <CartItem
+                      key={item.id}
+                      item={item}
+                      busy={busyItemId === item.id || clearingCart}
+                      quantityPending={Boolean(pendingQuantityIds[item.id])}
+                      onQuantityChange={updateQuantity}
+                      onRemove={removeItem}
+                    />
                   ))}
-                </div>
+                </section>
+              ))}
 
-                <Link href="/shop" className="mt-5 inline-flex min-h-10 items-center gap-2 text-xs font-semibold text-[#9F2D18] hover:text-[#FF5A36]">
-                  <ArrowLeft className="h-4 w-4" /> Continue shopping
-                </Link>
-              </section>
-
-              <aside className="min-w-0 lg:sticky lg:top-24">
-                <div className="border border-[#EAE6DF] bg-white">
-                  <div className="border-b border-[#EEE9E3] px-4 py-4 sm:px-5">
-                    <h2 className="text-base font-bold text-[#17202A]">Order summary</h2>
-                    <p className="mt-1 text-[11px] text-[#81766D]">Your current cart total</p>
-                  </div>
-                  <div className="p-4 sm:p-5">
-                    <div aria-busy={hasPendingQuantity} className={hasPendingQuantity ? "pointer-events-none opacity-60" : ""}>
-                      <CartSummary itemCount={itemCount} subtotal={subtotal} unavailableCount={unavailableCount} />
-                    </div>
-                    {unavailableCount > 0 && (
-                      <p className="mt-3 text-[10px] leading-5 text-[#8B6A2B]">Unavailable products are excluded from your payable subtotal.</p>
-                    )}
-                    <div className="mt-5 space-y-3 border-t border-[#EEE9E3] pt-4">
-                      <div className="flex items-start gap-2.5">
-                        <Store className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2D18]" />
-                        <div><p className="text-[11px] font-semibold text-[#514840]">Multiple sellers</p><p className="mt-0.5 text-[10px] leading-5 text-[#81766D]">Products from different businesses are grouped by seller.</p></div>
-                      </div>
-                      <div className="flex items-start gap-2.5">
-                        <Truck className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2D18]" />
-                        <div><p className="text-[11px] font-semibold text-[#514840]">Delivery calculated at checkout</p><p className="mt-0.5 text-[10px] leading-5 text-[#81766D]">Choose delivery options after entering your address.</p></div>
-                      </div>
-                      <div className="flex items-start gap-2.5">
-                        <Package className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2D18]" />
-                        <div><p className="text-[11px] font-semibold text-[#514840]">Stock is checked again</p><p className="mt-0.5 text-[10px] leading-5 text-[#81766D]">Product availability and quantities are validated during checkout.</p></div>
-                      </div>
-                    </div>
-                    {hasPendingQuantity && <p className="mt-4 text-[10px] text-[#9F2D18]">Saving your latest quantity changes before checkout.</p>}
-                  </div>
-                </div>
-                <p className="mt-3 text-center text-[10px] leading-5 text-[#91877E]">Delivery fees are not included until you select a delivery option at checkout.</p>
-              </aside>
+              <Link href="/shop" className="rm2-link"><ArrowLeft /> Continue shopping</Link>
             </div>
-          )}
 
-          <footer className="mt-10 flex items-center justify-center gap-3 border-t border-[#EAE6DF] pt-5 text-[10px] text-[#9B9188]">
-            <span className="h-px w-10 bg-[#EAE6DF]" />
-            <span>ReMarket · Find it nearby</span>
-            <span className="h-px w-10 bg-[#EAE6DF]" />
-          </footer>
+            <aside className="rm2-cart-aside rm2-stack">
+              <section className="rm2-panel rm2-panel--pad" aria-labelledby="cart-summary-heading">
+                <h2 id="cart-summary-heading" className="rm2-panel-title mb-4">Order summary</h2>
+                <div aria-busy={hasPendingQuantity} className={hasPendingQuantity ? "pointer-events-none opacity-60 transition-opacity" : "transition-opacity"}>
+                  <CartSummary itemCount={itemCount} subtotal={subtotal} unavailableCount={unavailableCount} />
+                </div>
+                {hasPendingQuantity && <p className="mt-2 text-center text-[12px] text-[var(--rm2-orange-700)]">Saving your quantity changes…</p>}
+              </section>
+              <section className="rm2-panel rm2-panel--pad">
+                <ul className="rm2-assure" role="list">
+                  <li><Store aria-hidden="true" /><span><strong>Grouped by seller</strong>Each seller ships their own parcel.</span></li>
+                  <li><Truck aria-hidden="true" /><span><strong>Delivery at checkout</strong>Compare couriers for your address before paying.</span></li>
+                  <li><Package aria-hidden="true" /><span><strong>Stock re-checked</strong>Prices and availability are confirmed at checkout.</span></li>
+                </ul>
+              </section>
+            </aside>
+          </div>
+        )}
+      </div>
+
+      {!isEmpty && (
+        <div className="rm2-checkoutbar" role="region" aria-label="Cart total">
+          <div className="rm2-checkoutbar-total">
+            <p>Total ({itemCount} {itemCount === 1 ? "item" : "items"}) · before delivery</p>
+            <strong>{formatNaira(subtotal)}</strong>
+          </div>
+          {canCheckout ? (
+            <Link href="/checkout" className="rm2-btn rm2-btn-primary">Checkout <ArrowRight className="h-4 w-4" /></Link>
+          ) : (
+            <button type="button" disabled className="rm2-btn rm2-btn-primary">
+              {hasPendingQuantity ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}
+              {hasPendingQuantity ? "Saving…" : "Checkout"}
+            </button>
+          )}
         </div>
-      </main>
-      <MobileBottomNav />
-    </>
+      )}
+    </StorefrontShell>
   );
 }

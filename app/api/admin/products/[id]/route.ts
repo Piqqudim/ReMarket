@@ -3,6 +3,7 @@ import {
   BusinessStatus,
   NotificationPriority,
   NotificationType,
+  ProductCondition,
   Prisma,
 } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -15,6 +16,11 @@ import { getGrantedProductSlotBonus } from "@/lib/referrals";
 import { getPurchasedProductSlotCount } from "@/lib/product-slots";
 import { writeAdminAuditLog } from "@/lib/admin-audit";
 import { notifySavedBuyersOfProductDiscount } from "@/lib/product-discount-notifications";
+import {
+  attributesForPrisma,
+  parseAttributes,
+  parseCondition,
+} from "@/lib/item-specifics";
 
 const BASE_MAX_ACTIVE_PRODUCTS = 100;
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -23,6 +29,7 @@ const MAX_KEYWORDS = 30;
 const MAX_KEYWORD_LENGTH = 80;
 const MAX_KEYWORDS_TOTAL_LENGTH = 1500;
 const MAX_PRISMA_INT = 2_147_483_647;
+const MAX_SHIPPING_MEASUREMENT = 1000;
 
 const VALID_AVAILABILITIES = [Availability.AVAILABLE, Availability.ASK_SELLER, Availability.UNAVAILABLE] as const;
 const VALID_PRODUCT_STATUSES = [BusinessStatus.ACTIVE, BusinessStatus.INACTIVE, BusinessStatus.PENDING] as const;
@@ -43,6 +50,13 @@ type ProductUpdateData = {
   keywords?: string[];
   imageUrl?: string | null;
   status?: ProductStatus;
+  stockQuantity?: number | null;
+  shippingWeightKg?: number | null;
+  shippingLengthCm?: number | null;
+  shippingWidthCm?: number | null;
+  shippingHeightCm?: number | null;
+  attributes?: Prisma.InputJsonValue | typeof Prisma.DbNull;
+  condition?: ProductCondition;
 };
 type JsonBodyResult = { ok: true; value: unknown } | { ok: false; reason: "TOO_LARGE" | "INVALID_JSON" };
 
@@ -92,6 +106,22 @@ function parseOptionalInt(value: unknown): { valid: boolean; value: number | nul
   const parsed = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value.trim()) : Number.NaN;
   if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_PRISMA_INT) return { valid: false, value: null };
   return { valid: true, value: parsed };
+}
+
+function parseOptionalPositiveDecimal(value: unknown): { valid: boolean; value: number | null } {
+  if (value === undefined || value === null || value === "") return { valid: true, value: null };
+  if (typeof value !== "number" && typeof value !== "string") return { valid: false, value: null };
+  if (typeof value === "string" && !/^\d+(?:\.\d+)?$/.test(value.trim())) return { valid: false, value: null };
+  const parsed = typeof value === "number" ? value : Number(value.trim());
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_SHIPPING_MEASUREMENT
+    ? { valid: true, value: parsed }
+    : { valid: false, value: null };
+}
+
+function hasCompleteShippingMeasurements(values: Array<number | null>): boolean {
+  return values.length === 4 && values.every(
+    (value) => value !== null && Number.isFinite(value) && value > 0,
+  );
 }
 
 function isAvailability(value: unknown): value is ProductAvailability {
@@ -369,6 +399,13 @@ async function updateProductWithRetry(input: {
           priceMin: current.priceMin,
           priceMax: current.priceMax,
           availability: current.availability,
+          stockQuantity: current.stockQuantity,
+          shippingWeightKg: current.shippingWeightKg,
+          shippingLengthCm: current.shippingLengthCm,
+          shippingWidthCm: current.shippingWidthCm,
+          shippingHeightCm: current.shippingHeightCm,
+          attributes: current.attributes,
+          condition: current.condition,
           status: current.status,
           keywords: current.keywords,
           imageUrl: current.imageUrl,
@@ -434,6 +471,13 @@ async function updateProductWithRetry(input: {
             priceMin: updated.priceMin,
             priceMax: updated.priceMax,
             availability: updated.availability,
+            stockQuantity: updated.stockQuantity,
+            shippingWeightKg: updated.shippingWeightKg,
+            shippingLengthCm: updated.shippingLengthCm,
+            shippingWidthCm: updated.shippingWidthCm,
+            shippingHeightCm: updated.shippingHeightCm,
+            attributes: updated.attributes,
+            condition: updated.condition,
             status: updated.status,
             keywords: updated.keywords,
             imageUrl: updated.imageUrl,
@@ -565,6 +609,54 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       if (!isAvailability(body.availability)) return jsonError("Invalid availability value.", 400);
       data.availability = body.availability;
     }
+
+    if (hasOwn(body, "stockQuantity")) {
+      const parsed = parseOptionalInt(body.stockQuantity);
+      if (!parsed.valid) {
+        return jsonError("Stock quantity must be null or a whole number between 0 and 2,147,483,647.", 400);
+      }
+      data.stockQuantity = parsed.value;
+    }
+
+    const shippingKeys = [
+      "shippingWeightKg",
+      "shippingLengthCm",
+      "shippingWidthCm",
+      "shippingHeightCm",
+    ] as const;
+    for (const key of shippingKeys) {
+      if (!hasOwn(body, key)) continue;
+      const parsed = parseOptionalPositiveDecimal(body[key]);
+      if (!parsed.valid) {
+        return jsonError("Package weight and dimensions must be positive numbers no greater than 1,000.", 400);
+      }
+      data[key] = parsed.value;
+    }
+
+    const shippingWasProvided = shippingKeys.some((key) => hasOwn(body, key));
+    const finalShippingValues = [
+      data.shippingWeightKg !== undefined ? data.shippingWeightKg : existing.shippingWeightKg,
+      data.shippingLengthCm !== undefined ? data.shippingLengthCm : existing.shippingLengthCm,
+      data.shippingWidthCm !== undefined ? data.shippingWidthCm : existing.shippingWidthCm,
+      data.shippingHeightCm !== undefined ? data.shippingHeightCm : existing.shippingHeightCm,
+    ];
+    const hasAnyShipping = finalShippingValues.some((value) => value !== null);
+    const hasCompleteShipping = hasCompleteShippingMeasurements(finalShippingValues);
+    if (shippingWasProvided && hasAnyShipping && !hasCompleteShipping) {
+      return jsonError("Enter all four package measurements, or clear all four.", 400);
+    }
+
+    if (hasOwn(body, "attributes")) {
+      const parsed = parseAttributes(body.attributes);
+      if (!parsed.valid) return jsonError(parsed.error, 400);
+      data.attributes = attributesForPrisma(parsed.value);
+    }
+    if (hasOwn(body, "condition")) {
+      const parsed = parseCondition(body.condition);
+      if (!parsed.valid) return jsonError("Invalid item condition.", 400);
+      data.condition = parsed.value;
+    }
+
     if (hasOwn(body, "status")) {
       if (!isProductStatus(body.status)) return jsonError("Invalid product status.", 400);
       data.status = body.status;
@@ -582,6 +674,19 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       imageInputs = parsed.value;
       data.imageUrl = imageInputs[0]?.url ?? null;
     }
+
+    const finalAvailability = data.availability ?? existing.availability;
+    const finalPrice = data.price !== undefined ? data.price : existing.price;
+    if (
+      (shippingWasProvided || hasOwn(body, "availability") || hasOwn(body, "price")) &&
+      finalAvailability === Availability.AVAILABLE &&
+      finalPrice !== null &&
+      finalPrice > 0 &&
+      !hasCompleteShipping
+    ) {
+      return jsonError("Add the packaged item's weight and all dimensions before marking a fixed-price product as Available.", 400);
+    }
+
     if (Object.keys(data).length === 0 && imageInputs === undefined) return jsonError("No supported changes were provided.", 400);
 
     const updated = await updateProductWithRetry({ productId, adminId: auth.user.id, data, imageInputs, pricingWasProvided });

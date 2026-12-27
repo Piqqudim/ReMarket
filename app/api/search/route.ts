@@ -4,6 +4,10 @@ import {
   Prisma,
   VerificationStatus,
 } from "@prisma/client";
+import { getEngagementTotals } from "@/lib/catalog";
+import { getProductRatingSummaries } from "@/lib/product-ratings";
+import { rankingScore } from "@/lib/ranking";
+import { synonymsFor } from "@/lib/search-synonyms";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { checkPublicRateLimit } from "@/lib/rate-limit";
@@ -15,7 +19,9 @@ const MAX_STATE_LENGTH = 100;
 const MAX_LGA_LENGTH = 100;
 const MAX_AREA_LENGTH = 100;
 const MAX_PRICE_VALUE = 1_000_000_000;
-const MAX_SEARCH_RESULTS = 120;
+const MAX_SEARCH_RESULTS = 240;
+// Candidates loaded before Best Match ranking (relevance + quality + behaviour).
+const CANDIDATE_POOL = 400;
 const DEFAULT_PAGE_SIZE = 12;
 const MAX_PAGE_SIZE = 48;
 const PRODUCT_IMAGE_LIMIT = 1;
@@ -124,6 +130,7 @@ const productSearchSelect = {
       id: true,
       name: true,
       verification: true,
+      performanceScore: true,
       location: {
         select: {
           area: true,
@@ -134,6 +141,9 @@ const productSearchSelect = {
       },
     },
   },
+  createdAt: true,
+  attributes: true,
+  _count: { select: { images: true } },
 } satisfies Prisma.ProductSelect;
 
 type SearchProduct = Prisma.ProductGetPayload<{
@@ -400,8 +410,10 @@ function getSearchTermGroups(query: string): string[][] {
     new Set(normalizeText(query).split(" ").filter(Boolean)),
   );
 
+  // Each word matches itself, its stem, or a Nigerian-market synonym
+  // ("okrika" ~ "thrift", "tokunbo" ~ "foreign used").
   return tokens.map((token) =>
-    Array.from(new Set([token, stemToken(token)])),
+    Array.from(new Set([token, stemToken(token), ...synonymsFor(token), ...synonymsFor(stemToken(token))])),
   );
 }
 
@@ -726,14 +738,56 @@ function scoreText(
 }
 
 function scoreProduct(query: string, product: SearchProduct): number {
+  const attributeValues = product.attributes && typeof product.attributes === "object" && !Array.isArray(product.attributes)
+    ? Object.values(product.attributes as Record<string, unknown>).filter((value): value is string => typeof value === "string")
+    : [];
   return (
     scoreText(query, [product.name]) * 2 +
     scoreText(query, [product.description]) +
     scoreText(query, [
       ...product.keywords,
+      ...attributeValues,
       product.category?.isActive ? product.category.name : "",
     ])
   );
+}
+
+type BehaviourSignals = {
+  ratings: Map<string, { rating: number | null; reviewCount: number }>;
+  engagement: Map<string, { views: number; carts: number; orders: number }>;
+};
+
+function hasPackage(product: SearchProduct): boolean {
+  return [product.shippingWeightKg, product.shippingLengthCm, product.shippingWidthCm, product.shippingHeightCm].every(
+    (value) => typeof value === "number" && Number.isFinite(value) && value > 0,
+  );
+}
+
+/**
+ * "Best Match": text relevance blended with listing quality, stock,
+ * ratings, seller reliability and real buyer behaviour (lib/ranking.ts).
+ */
+function bestMatchScore(product: SearchProduct, matchScore: number, topScore: number, signals: BehaviourSignals): number {
+  const rating = signals.ratings.get(product.id);
+  const counts = signals.engagement.get(product.id);
+  return rankingScore({
+    relevance: topScore > 0 ? matchScore / topScore : 1,
+    availability: product.availability,
+    stockQuantity: product.stockQuantity,
+    price: product.price,
+    originalPrice: product.originalPrice,
+    imageCount: product._count.images || (product.imageUrl ? 1 : 0),
+    descriptionLength: product.description?.length ?? 0,
+    hasShippingMeasurements: hasPackage(product),
+    rating: rating?.rating ?? null,
+    reviewCount: rating?.reviewCount ?? 0,
+    sellerVerified: product.business.verification === "VERIFIED",
+    sellerScore: product.business.performanceScore,
+    views30d: counts?.views,
+    carts30d: counts?.carts,
+    orders30d: counts?.orders,
+    createdAt: product.createdAt,
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -761,10 +815,15 @@ function sortProducts(
   products: SearchProduct[],
   query: string,
   sort: SortMode,
+  signals: BehaviourSignals,
 ): Array<{ product: SearchProduct; matchScore: number }> {
-  const scored = products.map((product) => ({
+  const textScored = products.map((product) => ({ product, text: scoreProduct(query, product) }));
+  const topScore = textScored.reduce((max, item) => Math.max(max, item.text), 0);
+  // matchScore stays on the old text scale for API compatibility; rank is the blended score.
+  const scored = textScored.map(({ product, text }) => ({
     product,
-    matchScore: scoreProduct(query, product),
+    matchScore: text,
+    rank: bestMatchScore(product, text, topScore, signals),
   }));
 
   scored.sort((a, b) => {
@@ -789,12 +848,13 @@ function sortProducts(
     }
 
     return (
+      b.rank - a.rank ||
       b.matchScore - a.matchScore ||
       b.product.updatedAt.getTime() - a.product.updatedAt.getTime()
     );
   });
 
-  return scored;
+  return scored.map(({ product, matchScore }) => ({ product, matchScore }));
 }
 
 function getCandidateOrderBy(
@@ -1159,15 +1219,22 @@ export async function GET(request: NextRequest) {
         where: productWhere,
         select: productSearchSelect,
         orderBy: getCandidateOrderBy(sort),
-        take: MAX_SEARCH_RESULTS,
+        take: sort === "relevance" ? CANDIDATE_POOL : MAX_SEARCH_RESULTS,
       }),
+    ]);
+
+    const candidateIds = matchedProducts.map((product) => product.id);
+    const [ratings, engagement] = await Promise.all([
+      getProductRatingSummaries(candidateIds).catch(() => new Map()),
+      getEngagementTotals(candidateIds).catch(() => new Map()),
     ]);
 
     const sortedProducts = sortProducts(
       matchedProducts,
       filters.query,
       sort,
-    );
+      { ratings, engagement },
+    ).slice(0, MAX_SEARCH_RESULTS);
 
     /* Pagination is applied after sorting the capped candidate set. */
     const offset = (pageInput.value - 1) * pageSizeInput.value;

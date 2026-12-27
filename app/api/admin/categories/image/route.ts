@@ -4,6 +4,7 @@ import { v2 as cloudinary } from "cloudinary";
 
 import { requireAdmin } from "@/lib/admin-auth";
 import { checkPublicRateLimit } from "@/lib/rate-limit";
+import { readBytesBodyLimited } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,13 +77,26 @@ export async function POST(request: NextRequest) {
     return jsonError("Image storage is not configured. Contact the system administrator.", 503, rateLimit.headers);
   }
 
-  const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_SIZE) {
-    return jsonError("Upload request is too large. Images must be 5 MB or smaller.", 413, rateLimit.headers);
+  const uploadBody = await readBytesBodyLimited(request, MAX_REQUEST_SIZE);
+  if (!uploadBody.ok) {
+    return jsonError(
+      uploadBody.reason === "too_large" ? "Upload request is too large. Images must be 5 MB or smaller." : "Unable to read upload request.",
+      uploadBody.reason === "too_large" ? 413 : 400,
+      rateLimit.headers,
+    );
   }
 
   try {
-    const formData = await request.formData();
+    // Copy into a concrete ArrayBuffer: Uint8Array<ArrayBufferLike> is not
+    // accepted as BodyInit by newer TypeScript DOM definitions.
+    const multipartBody = new ArrayBuffer(uploadBody.bytes.byteLength);
+    new Uint8Array(multipartBody).set(uploadBody.bytes);
+    const multipartRequest = new Request(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: multipartBody,
+    });
+    const formData = await multipartRequest.formData();
     const file = formData.get("file");
 
     if (!(file instanceof File)) {

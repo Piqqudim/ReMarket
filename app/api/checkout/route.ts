@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { CouponReservationError, evaluateCoupon, normalizeCouponCode, reserveCoupon, type CheckoutLine as CouponLine, type CouponEvaluation } from "@/lib/coupons";
 import { NextResponse } from "next/server";
 
 import { Prisma } from "@prisma/client";
@@ -178,6 +179,7 @@ const existingCheckoutSelect = {
   deliveryState: true,
   deliveryLandmark: true,
   deliveryNotes: true,
+  couponCode: true,
   deliveryQuote: { select: { id: true } },
   sellerOrders: {
     select: {
@@ -383,6 +385,7 @@ async function createCheckout(
   delivery: DeliveryDetails,
   deliveryQuoteId: string,
   idempotencyKey: string,
+  couponCode: string | null = null,
 ): Promise<CheckoutResult> {
   for (let attempt = 0; attempt < MAX_CHECKOUT_RETRIES; attempt += 1) {
     try {
@@ -403,7 +406,8 @@ async function createCheckout(
             existingOrder.deliveryLga !== delivery.deliveryLga ||
             existingOrder.deliveryState !== delivery.deliveryState ||
             existingOrder.deliveryLandmark !== delivery.deliveryLandmark ||
-            existingOrder.deliveryNotes !== delivery.deliveryNotes
+            existingOrder.deliveryNotes !== delivery.deliveryNotes ||
+            (existingOrder.couponCode ?? null) !== couponCode
           ) {
             throw new CheckoutError(
               "This checkout key has already been used with different checkout details. Start a new checkout attempt.",
@@ -730,6 +734,30 @@ async function createCheckout(
           );
         }
 
+        // Optional coupon / accepted offer / group-buy price. The delivery
+        // quote stays priced on the undiscounted cart; the discount only
+        // lowers what the buyer pays (and, if seller-funded, the payout).
+        let couponEvaluation: Extract<CouponEvaluation, { ok: true }> | null = null;
+        if (couponCode) {
+          const couponLines: CouponLine[] = Array.from(groups.values()).flatMap((group) =>
+            group.items.map((item) => ({
+              productId: item.productId,
+              businessId: group.businessId,
+              unitPrice: item.unitPrice,
+              quantity: item.quantity,
+              lineTotal: item.lineTotal,
+            })),
+          );
+          const evaluation = await evaluateCoupon(tx, { code: couponCode, buyerId, lines: couponLines, deliveryFee, now });
+          if (!evaluation.ok) throw new CheckoutError(evaluation.message, 409);
+          couponEvaluation = evaluation;
+        }
+        const orderDiscount = couponEvaluation?.discount ?? 0;
+        const payableTotal = totalAmount - orderDiscount;
+        if (!Number.isSafeInteger(payableTotal) || payableTotal <= 0) {
+          throw new CheckoutError("This code can't be applied to this order.", 409);
+        }
+
         // Reserve tracked stock atomically. An expiry worker must release
         // these reservations if the buyer does not complete payment.
         for (const cartItem of cart.items) {
@@ -770,7 +798,9 @@ async function createCheckout(
             itemsSubtotal,
             deliveryFee,
             deliveryFeeStatus: "CONFIRMED",
-            totalAmount,
+            totalAmount: payableTotal,
+            discountTotal: orderDiscount,
+            couponCode: couponEvaluation ? couponEvaluation.coupon.code : null,
             currency: "NGN",
             paidAt: null,
             paymentExpiresAt,
@@ -806,6 +836,8 @@ async function createCheckout(
               businessId: group.businessId,
               status: "PENDING_ACCEPTANCE",
               subtotal: group.subtotal,
+              sellerFundedDiscount: couponEvaluation?.perBusiness.get(group.businessId)?.seller ?? 0,
+              platformFundedDiscount: couponEvaluation?.perBusiness.get(group.businessId)?.platform ?? 0,
               items: {
                 create: group.items.map((item) => ({
                   productId: item.productId,
@@ -823,6 +855,15 @@ async function createCheckout(
             select: { id: true, sellerOrderCode: true, sellerId: true },
           });
           createdSellerOrders.push(sellerOrder);
+        }
+
+        if (couponEvaluation) {
+          try {
+            await reserveCoupon(tx, { couponId: couponEvaluation.coupon.id, buyerId, orderId: order.id, discount: orderDiscount });
+          } catch (couponError) {
+            if (couponError instanceof CouponReservationError) throw new CheckoutError(couponError.message, 409);
+            throw couponError;
+          }
         }
 
         // Consume the selected quote and link it to the parent order.
@@ -855,7 +896,7 @@ async function createCheckout(
         const payment = await tx.payment.create({
           data: {
             orderId: order.id,
-            amount: totalAmount,
+            amount: payableTotal,
             currency: "NGN",
             status: "PENDING",
             provider: "PAYSTACK",
@@ -1059,6 +1100,13 @@ export async function POST(request: Request) {
       { status: 400, headers: noStore },
     );
   }
+  // Optional discount code (coupon, accepted offer or group-buy code).
+  const rawCoupon = bodyResult.value.couponCode;
+  const couponCode = rawCoupon === undefined || rawCoupon === null || rawCoupon === "" ? null : normalizeCouponCode(rawCoupon);
+  if (rawCoupon && !couponCode) {
+    return NextResponse.json({ error: "That discount code isn't valid." }, { status: 400, headers: noStore });
+  }
+
   if (!access.user.email) {
     return NextResponse.json({ error: "Your account needs a valid email address for payment." }, { status: 400, headers: noStore });
   }
@@ -1070,6 +1118,7 @@ export async function POST(request: Request) {
       deliveryResult.value,
       deliveryQuoteId,
       idempotencyKey,
+      couponCode,
     );
 
     const order = await prisma.order.findUnique({

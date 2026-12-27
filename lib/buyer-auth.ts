@@ -27,6 +27,8 @@ export async function requireBuyer() {
       email: true,
       name: true,
       role: true,
+      accountStatus: true,
+      emailVerifiedAt: true,
     },
   });
 
@@ -45,6 +47,16 @@ export async function requireBuyer() {
       authorized: false as const,
       response: Response.json(
         { error: "A buyer account is required." },
+        { status: 403 },
+      ),
+    };
+  }
+
+  if (user.accountStatus !== "ACTIVE" || !user.emailVerifiedAt) {
+    return {
+      authorized: false as const,
+      response: Response.json(
+        { error: "This buyer account is not active or has not verified its email address." },
         { status: 403 },
       ),
     };

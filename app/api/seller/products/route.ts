@@ -3,6 +3,8 @@ import {
   NotificationPriority,
   NotificationType,
 } from "@prisma/client";
+import { notifyFollowersOfNewProduct } from "@/lib/store-followers";
+import { attributesForPrisma, parseAttributes, parseCondition } from "@/lib/item-specifics";
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
@@ -484,6 +486,8 @@ export async function POST(request: Request) {
     const priceResult = parseOptionalInteger(body.price);
     const originalPriceResult = parseOptionalInteger(body.originalPrice);
     const stockQuantityResult = parseOptionalInteger(body.stockQuantity);
+    const attributesResult = parseAttributes(body.attributes);
+    const conditionResult = parseCondition(body.condition);
     const shippingWeightResult = parseOptionalPositiveDecimal(body.shippingWeightKg);
     const shippingLengthResult = parseOptionalPositiveDecimal(body.shippingLengthCm);
     const shippingWidthResult = parseOptionalPositiveDecimal(body.shippingWidthCm);
@@ -555,6 +559,14 @@ export async function POST(request: Request) {
         { status: 400, headers: jsonHeaders() },
       );
     }
+    if (!attributesResult.valid) {
+      return NextResponse.json({ error: attributesResult.error }, { status: 400, headers: jsonHeaders() });
+    }
+
+    if (!conditionResult.valid) {
+      return NextResponse.json({ error: "Invalid item condition." }, { status: 400, headers: jsonHeaders() });
+    }
+
     if (!keywordsResult.valid) {
       return NextResponse.json(
         {
@@ -723,6 +735,8 @@ export async function POST(request: Request) {
       shippingHeightCm: shippingHeightResult.value,
       availability: finalAvailability as Availability,
       keywords: keywordsResult.value,
+      attributes: attributesForPrisma(attributesResult.value),
+      condition: conditionResult.value,
       imageUrl: compatibilityImageUrl,
       images: images.length > 0
         ? {
@@ -741,6 +755,11 @@ export async function POST(request: Request) {
     } catch (qualificationError) {
       console.error("Seller referral qualification error:", qualificationError);
     }
+
+    // Followers hear about new listings (fire-and-forget; never blocks the seller).
+    void notifyFollowersOfNewProduct({ businessId: business.id, businessName: business.name, productId: product.id, productName: name }).catch((followError) => {
+      console.error("Follower notification error:", followError);
+    });
 
     try {
       const admins = await prisma.user.findMany({

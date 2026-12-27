@@ -81,7 +81,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Overview", href: "/admin", icon: LayoutDashboard },
   { label: "Businesses", href: "/admin/businesses", icon: Store },
   { label: "Products", href: "/admin/products", icon: Package },
-  { label: "Requests", href: "/admin/requests", icon: ClipboardList },
   { label: "Content", href: "/admin/content", icon: Megaphone },
   { label: "Deletion requests", href: "/admin/business-deletion-requests", icon: Trash2 },
 ];

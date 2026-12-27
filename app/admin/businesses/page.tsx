@@ -105,7 +105,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Businesses", href: "/admin/businesses", icon: Store },
   { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
-  { label: "Requests", href: "/admin/requests", icon: Users },
   { label: "Categories", href: "/admin/categories", icon: Building2 },
   { label: "Claims", href: "/admin/claims", icon: ShieldCheck },
   { label: "Content", href: "/admin/content", icon: Megaphone },

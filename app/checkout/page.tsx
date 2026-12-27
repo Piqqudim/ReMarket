@@ -1,5 +1,6 @@
 "use client";
 
+import CouponField, { type AppliedCoupon } from "@/components/checkout/CouponField";
 import {
   useCallback,
   useEffect,
@@ -15,7 +16,6 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  ChevronRight,
   Clock3,
   CreditCard,
   LoaderCircle,
@@ -24,15 +24,13 @@ import {
   PackageCheck,
   RefreshCw,
   ShieldCheck,
-  ShoppingBag,
   Store,
   Truck,
-  XCircle,
 } from "lucide-react";
 
-import SiteHeader from "@/components/layout/SiteHeader";
+import StorefrontShell from "@/components/layout/StorefrontShell";
 import AreaAutocomplete, { type AreaSelection } from "@/components/filters/AreaAutocomplete";
-import MobileBottomNav from "@/components/layout/MobileBottomNav";
+import { EmptyState, ErrorState, Notice, PageHeading, StatusPill } from "@/components/storefront/ui";
 
 /* =========================================================
    CONSTANTS
@@ -484,43 +482,24 @@ function groupCartItems(items: CheckoutCartItem[]): CartGroup[] {
 ========================================================= */
 
 function CheckoutSteps({ step }: { step: 1 | 2 | 3 }) {
-  const steps = ["Delivery address", "Delivery options", "Payment"] as const;
+  const steps = ["Address", "Delivery", "Payment"] as const;
 
   return (
-    <section className="rm-panel p-4 sm:p-5" aria-label="Checkout progress">
-      <ol className="grid grid-cols-3 gap-3">
-        {steps.map((label, index) => {
-          const number = (index + 1) as 1 | 2 | 3;
-          const complete = number < step;
-          const active = number === step;
-          return (
-            <li key={label} className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-bold"
-                  style={{
-                    background: complete ? "var(--rm-green-bg)" : active ? "var(--rm-coral)" : "var(--rm-surface-muted)",
-                    color: complete ? "var(--rm-green)" : active ? "#fff" : "var(--rm-muted)",
-                  }}
-                >
-                  {complete ? <Check className="h-4 w-4" /> : `0${number}`}
-                </span>
-                <span
-                  className="truncate text-[10px] font-bold sm:text-xs"
-                  style={{ color: active ? "var(--rm-coral-dark)" : complete ? "var(--rm-green)" : "var(--rm-muted)" }}
-                >
-                  {label}
-                </span>
-              </div>
-              <div
-                className="mt-3 h-1 rounded-full"
-                style={{ background: complete || active ? "var(--rm-coral)" : "var(--rm-border)" }}
-              />
-            </li>
-          );
-        })}
-      </ol>
-    </section>
+    <ol className="rm2-steps" aria-label="Checkout progress">
+      {steps.map((label, index) => {
+        const number = (index + 1) as 1 | 2 | 3;
+        const state = number < step ? "done" : number === step ? "active" : "todo";
+        return (
+          <li key={label} data-state={state} aria-current={state === "active" ? "step" : undefined}>
+            <div className="rm2-steps-label">
+              <span className="rm2-steps-dot">{state === "done" ? <Check aria-hidden="true" /> : number}</span>
+              <span>{label}</span>
+            </div>
+            <div className="rm2-steps-bar"><span /></div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -569,7 +548,9 @@ export default function CheckoutPage() {
   }, [quote, selectedRateKeys]);
 
   const selectedDeliveryFee = selectedRates.reduce((sum, item) => sum + item.rate.amount, 0);
-  const displayedTotal = subtotal + selectedDeliveryFee;
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
+  const couponDiscount = appliedCoupon ? Math.min(appliedCoupon.discount, Math.max(0, subtotal + selectedDeliveryFee - 100)) : 0;
+  const displayedTotal = subtotal + selectedDeliveryFee - couponDiscount;
   const quoteExpired = Boolean(quote && new Date(quote.expiresAt).getTime() <= clockNow);
   const quoteMatchesCart = Boolean(quote && quoteCartFingerprint === cartFingerprint);
   const allPackagesSelected = Boolean(quote && quote.packages.length > 0 && selectedRates.length === quote.packages.length);
@@ -842,7 +823,8 @@ export default function CheckoutPage() {
     setSubmitting(true);
     setSubmitError("");
 
-    const fingerprint = createCheckoutFingerprint(cartFingerprint, quote.id, form);
+    // The coupon is part of the checkout identity: changing it starts a new attempt.
+    const fingerprint = createCheckoutFingerprint(cartFingerprint, appliedCoupon ? `${quote.id}|${appliedCoupon.code}` : quote.id, form);
     const idempotencyKey = getOrCreateCheckoutKey(fingerprint);
 
     try {
@@ -864,6 +846,7 @@ export default function CheckoutPage() {
           deliveryLandmark: form.deliveryLandmark.trim() || null,
           deliveryNotes: form.deliveryNotes.trim() || null,
           deliveryQuoteId: quote.id,
+          couponCode: appliedCoupon?.code ?? null,
         }),
       });
 
@@ -903,66 +886,53 @@ export default function CheckoutPage() {
      SHARED PAGE SHELLS
   ===================================================== */
 
+  function resetQuoteState() {
+    setQuote(null);
+    setQuoteCartFingerprint(null);
+    setSelectedRateKeys({});
+    setConfirmedQuoteId(null);
+    setQuoteError("");
+    setSubmitError("");
+    idempotencyKeyRef.current = null;
+  }
+
   if (loading) {
     return (
-      <>
-        <SiteHeader searchMode="PRODUCTS" />
-        <main className="rm-storefront flex min-h-[70vh] items-center justify-center px-4 pb-28">
-          <section className="rm-panel w-full max-w-sm p-8 text-center" aria-live="polite">
-            <div className="mx-auto grid h-14 w-14 place-items-center rounded-xl bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]">
-              <ShoppingBag className="h-7 w-7" aria-hidden="true" />
-            </div>
-            <LoaderCircle className="mx-auto mt-5 h-5 w-5 animate-spin text-[var(--rm-coral)]" aria-hidden="true" />
-            <h1 className="mt-4 text-base font-bold text-[var(--rm-ink)]">Preparing your checkout</h1>
-            <p className="mt-2 text-xs leading-6 text-[var(--rm-muted)]">Checking your products, prices and stock availability.</p>
-          </section>
-        </main>
-        <MobileBottomNav />
-      </>
+      <StorefrontShell footer="none" cartDrawer={false}>
+        <div className="rm2-narrow mt-6">
+          <EmptyState
+            icon={<LoaderCircle className="animate-spin" />}
+            title="Preparing your checkout"
+            body="Checking your products, prices and stock."
+          />
+        </div>
+      </StorefrontShell>
     );
   }
 
   if (loadError) {
     return (
-      <>
-        <SiteHeader searchMode="PRODUCTS" />
-        <main className="rm-storefront flex min-h-[65vh] items-center justify-center px-4 pb-28">
-          <section className="rm-panel w-full max-w-md p-7 text-center">
-            <div className="mx-auto grid h-14 w-14 place-items-center rounded-xl bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]">
-              <Package className="h-7 w-7" aria-hidden="true" />
-            </div>
-            <h1 className="mt-4 text-lg font-bold text-[var(--rm-ink)]">Checkout unavailable</h1>
-            <p className="mt-2 text-xs leading-6 text-[var(--rm-muted)]">{loadError}</p>
-            <button type="button" onClick={() => setRefreshKey((value) => value + 1)} className="rm-button rm-button-primary mt-6">
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />Try again
-            </button>
-            <Link href="/cart" className="rm-text-link mt-4 justify-center">Return to cart</Link>
-          </section>
-        </main>
-        <MobileBottomNav />
-      </>
+      <StorefrontShell footer="none" cartDrawer={false}>
+        <div className="rm2-narrow mt-6">
+          <ErrorState title="Checkout unavailable" message={loadError} onRetry={() => setRefreshKey((value) => value + 1)} />
+          <p className="mt-4 text-center"><Link href="/cart" className="rm2-link"><ArrowLeft /> Return to cart</Link></p>
+        </div>
+      </StorefrontShell>
     );
   }
 
   if (items.length === 0) {
     return (
-      <>
-        <SiteHeader searchMode="PRODUCTS" />
-        <main className="rm-storefront flex min-h-[65vh] items-center justify-center px-4 pb-28">
-          <section className="rm-panel w-full max-w-md p-8 text-center">
-            <div className="mx-auto grid h-14 w-14 place-items-center rounded-xl bg-[var(--rm-surface-muted)] text-[var(--rm-coral-dark)]">
-              <PackageCheck className="h-7 w-7" aria-hidden="true" />
-            </div>
-            <h1 className="mt-5 text-xl font-bold text-[var(--rm-ink)]">Your cart is empty</h1>
-            <p className="mt-2 text-xs leading-6 text-[var(--rm-muted)]">Add products to your cart before proceeding to checkout.</p>
-            <Link href="/shop" className="rm-button rm-button-primary mt-6">
-              Explore products<ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-            <Link href="/cart" className="rm-text-link mt-4 justify-center">Return to cart</Link>
-          </section>
-        </main>
-        <MobileBottomNav />
-      </>
+      <StorefrontShell footer="none" cartDrawer={false}>
+        <div className="rm2-narrow mt-6">
+          <EmptyState
+            icon={<PackageCheck />}
+            title="Your cart is empty"
+            body="Add products to your cart before checking out."
+            action={<Link href="/shop" className="rm2-btn rm2-btn-primary">Explore products <ArrowRight className="h-4 w-4" /></Link>}
+          />
+        </div>
+      </StorefrontShell>
     );
   }
 
@@ -971,388 +941,275 @@ export default function CheckoutPage() {
   ===================================================== */
 
   const currentStep: 1 | 2 | 3 = !quote ? 1 : !quoteConfirmed ? 2 : 3;
+  const req = <span className="rm2-req" aria-hidden="true"> *</span>;
 
   return (
-    <>
-      <SiteHeader searchMode="PRODUCTS" />
-      <main id="main-content" className="rm-storefront min-h-dvh overflow-x-clip pb-36 lg:pb-10">
-        <div className="rm-container pb-8 pt-5 lg:pt-7">
-          <nav aria-label="Breadcrumb" className="mb-5 flex flex-wrap items-center gap-2 text-xs text-[var(--rm-muted)]">
-            <Link href="/" className="hover:text-[var(--rm-coral-dark)]">Home</Link>
-            <ChevronRight className="h-3 w-3" aria-hidden="true" />
-            <Link href="/cart" className="hover:text-[var(--rm-coral-dark)]">Cart</Link>
-            <ChevronRight className="h-3 w-3" aria-hidden="true" />
-            <span className="font-bold text-[var(--rm-coral-dark)]" aria-current="page">Checkout</span>
-          </nav>
+    <StorefrontShell footer="compact" cartDrawer={false} stickyBar>
+      <PageHeading
+        crumbs={[{ label: "Home", href: "/" }, { label: "Cart", href: "/cart" }, { label: "Checkout" }]}
+        title="Checkout"
+        subtitle="Confirm your address, pick delivery for each seller and pay once."
+        actions={<Link href="/cart" className="rm2-btn rm2-btn-ghost rm2-btn-sm"><ArrowLeft className="h-4 w-4" />Back to cart</Link>}
+      />
 
-          <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--rm-coral-dark)]">Secure marketplace checkout</p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-[var(--rm-ink)] sm:text-3xl">Checkout</h1>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--rm-muted)]">Confirm your address, choose delivery for each seller’s parcel and pay once for your complete order.</p>
-            </div>
-            <Link href="/cart" className="rm-button rm-button-secondary self-start sm:self-auto">
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to cart
-            </Link>
-          </div>
+      <CheckoutSteps step={currentStep} />
 
-          <CheckoutSteps step={currentStep} />
+      {unavailableItems.length > 0 && (
+        <div className="mb-4">
+          <Notice tone="warning">
+            <strong>Some products need attention.</strong> Remove or update these before requesting delivery prices:
+            <ul className="mt-2 space-y-1">
+              {unavailableItems.map((item) => (
+                <li key={item.id}><strong>{item.name}</strong> — {item.unavailableReason}</li>
+              ))}
+            </ul>
+            <Link href="/cart" className="mt-2 inline-flex items-center gap-1 font-extrabold underline-offset-2 hover:underline">Update cart <ArrowRight className="h-3.5 w-3.5" /></Link>
+          </Notice>
+        </div>
+      )}
 
-          {unavailableItems.length > 0 && (
-            <section role="alert" className="mt-5 rounded-xl border p-4" style={{ borderColor: "var(--rm-yellow-bg)", background: "#fffaf0" }}>
-              <div className="flex items-start gap-3">
-                <XCircle className="mt-0.5 h-5 w-5 shrink-0" style={{ color: "var(--rm-yellow)" }} aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-sm font-bold text-[var(--rm-ink)]">Some products need attention</h2>
-                  <p className="mt-1 text-xs leading-5 text-[var(--rm-muted)]">Remove or update unavailable items before requesting delivery prices.</p>
-                  <div className="mt-3 space-y-2">
-                    {unavailableItems.map((item) => (
-                      <div key={item.id} className="rounded-lg border border-[var(--rm-border)] bg-white px-3 py-2">
-                        <p className="text-xs font-semibold text-[var(--rm-ink)]">{item.name}</p>
-                        <p className="mt-1 text-xs text-[var(--rm-muted)]">{item.unavailableReason}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <Link href="/cart" className="rm-text-link mt-3">Update cart<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
-                </div>
+      <div className="rm2-cart-layout">
+        <form ref={formRef} onSubmit={handlePayNow} className="rm2-stack min-w-0" noValidate={false}>
+          {/* ------------------------------------------------ Step 1 */}
+          <section className="rm2-panel rm2-panel--pad" aria-labelledby="checkout-address-heading">
+            <div className="rm2-step-head mb-4">
+              <span className="rm2-step-num" data-state={currentStep > 1 ? "done" : undefined}>{currentStep > 1 ? <Check /> : <MapPin />}</span>
+              <div className="min-w-0">
+                <p className="rm2-step-kicker">Step 1</p>
+                <h2 id="checkout-address-heading" className="rm2-step-title">Where should we deliver?</h2>
               </div>
-            </section>
-          )}
-
-          <div className="mt-5 grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:gap-7">
-            <div className="min-w-0 space-y-5">
-              <form ref={formRef} onSubmit={handlePayNow} className="space-y-5">
-                {/* Delivery address */}
-                <section className="rm-panel overflow-hidden">
-                  <header className="rm-panel-header">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]">
-                        <MapPin className="h-5 w-5" aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--rm-coral-dark)]">Step 1 · Address</p>
-                        <h2 className="mt-0.5 text-base font-bold text-[var(--rm-ink)]">Where should we deliver?</h2>
-                      </div>
-                    </div>
-                    <span className="hidden rounded-full bg-[var(--rm-surface-muted)] px-3 py-1 text-[10px] font-semibold text-[var(--rm-muted)] sm:inline-flex">Required for delivery rates</span>
-                  </header>
-
-                  <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
-                    <div>
-                      <label htmlFor="deliveryRecipient" className="rm-field-label">Recipient full name <span className="text-[var(--rm-coral)]">*</span></label>
-                      <input id="deliveryRecipient" name="deliveryRecipient" value={form.deliveryRecipient} onChange={(event) => updateField("deliveryRecipient", event.target.value)} placeholder="Name of the person receiving the order" autoComplete="name" minLength={2} maxLength={100} required className="rm-input" />
-                    </div>
-                    <div>
-                      <label htmlFor="deliveryPhone" className="rm-field-label">Phone number <span className="text-[var(--rm-coral)]">*</span></label>
-                      <input id="deliveryPhone" name="deliveryPhone" type="tel" value={form.deliveryPhone} onChange={(event) => updateField("deliveryPhone", event.target.value)} placeholder="08012345678" autoComplete="tel" maxLength={30} pattern="[+]?[0-9() -]{7,30}" required className="rm-input" />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label htmlFor="deliveryAddress" className="rm-field-label">Street address, building or estate <span className="text-[var(--rm-coral)]">*</span></label>
-                      <textarea id="deliveryAddress" name="deliveryAddress" value={form.deliveryAddress} onChange={(event) => updateField("deliveryAddress", event.target.value)} placeholder="House number, street name, estate or building" autoComplete="street-address" rows={2} minLength={5} maxLength={300} required className="rm-textarea leading-6" />
-                    </div>
-                    <div>
-                      <label htmlFor="deliveryArea" className="rm-field-label">Area / neighbourhood <span className="text-[var(--rm-coral)]">*</span></label>
-                      <AreaAutocomplete
-                        id="deliveryArea"
-                        value={form.deliveryArea}
-                        onChange={(value) => {
-                          setForm((current) => ({ ...current, deliveryArea: value, deliveryLga: "", deliveryState: "" }));
-                          setQuote(null);
-                          setQuoteCartFingerprint(null);
-                          setSelectedRateKeys({});
-                          setConfirmedQuoteId(null);
-                          setQuoteError("");
-                          setSubmitError("");
-                          idempotencyKeyRef.current = null;
-                        }}
-                        onSelect={(selected: AreaSelection) => {
-                          setForm((current) => ({
-                            ...current,
-                            deliveryArea: selected.area,
-                            deliveryLga: selected.lga,
-                            deliveryState: selected.state,
-                          }));
-                          setQuote(null);
-                          setQuoteCartFingerprint(null);
-                          setSelectedRateKeys({});
-                          setConfirmedQuoteId(null);
-                          setQuoteError("");
-                          setSubmitError("");
-                          idempotencyKeyRef.current = null;
-                        }}
-                        placeholder="Search an area or neighbourhood"
-                      />
-                      <p className="mt-1.5 text-[10px] leading-4 text-[var(--rm-muted)]">Choose a suggestion to fill the LGA and state, or enter those details manually below.</p>
-                    </div>
-                    <div>
-                      <label htmlFor="deliveryLga" className="rm-field-label">Local government area (LGA) <span className="text-[var(--rm-coral)]">*</span></label>
-                      <input id="deliveryLga" name="deliveryLga" value={form.deliveryLga} onChange={(event) => updateField("deliveryLga", event.target.value)} placeholder="e.g. Ikeja" autoComplete="address-level3" minLength={2} maxLength={100} required className="rm-input" />
-                    </div>
-                    <div>
-                      <label htmlFor="deliveryState" className="rm-field-label">State <span className="text-[var(--rm-coral)]">*</span></label>
-                      <input id="deliveryState" name="deliveryState" value={form.deliveryState} onChange={(event) => updateField("deliveryState", event.target.value)} placeholder="e.g. Lagos" autoComplete="address-level1" minLength={2} maxLength={100} required className="rm-input" />
-                    </div>
-                    <div>
-                      <label htmlFor="deliveryLandmark" className="rm-field-label">Nearby landmark <span className="font-normal text-[var(--rm-muted)]">(optional)</span></label>
-                      <input id="deliveryLandmark" name="deliveryLandmark" value={form.deliveryLandmark} onChange={(event) => updateField("deliveryLandmark", event.target.value)} placeholder="e.g. Near a filling station" maxLength={150} className="rm-input" />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label htmlFor="deliveryNotes" className="rm-field-label">Delivery instructions <span className="font-normal text-[var(--rm-muted)]">(optional)</span></label>
-                      <textarea id="deliveryNotes" name="deliveryNotes" value={form.deliveryNotes} onChange={(event) => updateField("deliveryNotes", event.target.value)} placeholder="Gate instructions or other useful delivery details" rows={2} maxLength={300} className="rm-textarea leading-6" />
-                    </div>
-                    <div className="sm:col-span-2 flex flex-col gap-3 rounded-lg bg-[var(--rm-surface-muted)] p-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-start gap-2">
-                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rm-green)]" aria-hidden="true" />
-                        <p className="text-xs leading-5 text-[var(--rm-muted)]">Your delivery details are shared with the assigned courier only as required to fulfil this order.</p>
-                      </div>
-                      <button type="button" onClick={handleGetDeliveryRates} disabled={!validCart || quoting} className="rm-button rm-button-primary min-h-11 shrink-0">
-                        {quoting ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Finding delivery options</> : <><Truck className="h-4 w-4" aria-hidden="true" />Get delivery options</>}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-
-                {/* Delivery choices */}
-                <section className="rm-panel overflow-hidden">
-                  <header className="rm-panel-header">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[var(--rm-coral-soft)] text-[var(--rm-coral-dark)]">
-                        <Truck className="h-5 w-5" aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--rm-coral-dark)]">Step 2 · Delivery service</p>
-                        <h2 className="mt-0.5 text-base font-bold text-[var(--rm-ink)]">Choose delivery for each seller</h2>
-                        <p className="mt-1 text-xs text-[var(--rm-muted)]">Items from different sellers may arrive in separate packages.</p>
-                      </div>
-                    </div>
-                  </header>
-
-                  {!quote && (
-                    <div className="px-5 py-9 text-center sm:px-8">
-                      <div className="mx-auto grid h-12 w-12 place-items-center rounded-xl bg-[var(--rm-surface-muted)] text-[var(--rm-coral-dark)]">
-                        <Package className="h-6 w-6" aria-hidden="true" />
-                      </div>
-                      <p className="mt-3 text-sm font-bold text-[var(--rm-ink)]">Delivery prices haven’t been calculated yet</p>
-                      <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-[var(--rm-muted)]">Enter your delivery address above and select “Get delivery options” to see available couriers and prices.</p>
-                    </div>
-                  )}
-
-                  {quote && (
-                    <div className="space-y-4 p-4 sm:p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--rm-surface-muted)] px-3 py-3">
-                        <div>
-                          <p className="text-xs font-bold text-[var(--rm-ink)]">Delivery options found</p>
-                          <p className="mt-0.5 text-xs text-[var(--rm-muted)]">Choose one service for each seller package.</p>
-                        </div>
-                        <button type="button" onClick={handleGetDeliveryRates} disabled={quoting} className="rm-text-link disabled:opacity-50">
-                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />Refresh rates
-                        </button>
-                      </div>
-
-                      {quote.packages.map((pack, index) => {
-                        const group = groups.find((item) => item.businessId === pack.businessId);
-                        const selectedKey = selectedRateKeys[pack.id] ?? "";
-                        return (
-                          <section key={pack.id} className="overflow-hidden rounded-lg border border-[var(--rm-border)]">
-                            <header className="flex items-center justify-between gap-3 border-b border-[var(--rm-border)] bg-[var(--rm-surface-muted)] px-3 py-3 sm:px-4">
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-[var(--rm-coral-dark)]">
-                                  <Store className="h-4 w-4" aria-hidden="true" />
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--rm-muted)]">Parcel {pack.parcelNumber || index + 1} · {pack.categoryName ?? "Package"}</p>
-                                  <p className="truncate text-xs font-bold text-[var(--rm-ink)]">{group?.businessName ?? pack.businessName}</p>
-                                </div>
-                              </div>
-                              <span className="shrink-0 text-xs text-[var(--rm-muted)]">{pack.items.reduce((sum, item) => sum + item.quantity, 0)} item(s)</span>
-                            </header>
-                            <div className="space-y-1 border-b border-[var(--rm-border)] px-3 py-2 sm:px-4">
-                              {pack.items.map((item) => <p key={item.productId} className="text-[11px] text-[var(--rm-muted)]">{item.productName} <span className="font-semibold">× {item.quantity}</span></p>)}
-                            </div>
-                            <div className="grid gap-2 p-3 sm:grid-cols-2 sm:p-4">
-                              {pack.rates.map((rate) => {
-                                const key = rateKey(rate);
-                                const selected = selectedKey === key;
-                                return (
-                                  <label
-                                    key={key}
-                                    className="flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors"
-                                    style={{
-                                      borderColor: selected ? "var(--rm-coral)" : "var(--rm-border)",
-                                      background: selected ? "var(--rm-coral-soft)" : "#fff",
-                                    }}
-                                  >
-                                    <input type="radio" name={`courier-${pack.id}`} value={key} checked={selected} onChange={() => selectCourier(pack.id, key)} className="mt-1 h-4 w-4 shrink-0 accent-[var(--rm-coral)]" />
-                                    <span className="min-w-0 flex-1">
-                                      <span className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="text-xs font-bold text-[var(--rm-ink)]">{rate.courierName}</span>
-                                        <span className="text-sm font-extrabold text-[var(--rm-coral-dark)]">{formatNaira(rate.amount)}</span>
-                                      </span>
-                                      {rate.serviceType && <span className="mt-1 block text-xs text-[var(--rm-muted)]">{rate.serviceType}</span>}
-                                      <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--rm-muted)]">
-                                        <span className="inline-flex items-center gap-1"><Clock3 className="h-3 w-3" aria-hidden="true" />{formatEta(rate.eta)}</span>
-                                        {rate.pickupEta && <span>Pickup: {rate.pickupEta}</span>}
-                                      </span>
-                                      {selected && <span className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-[var(--rm-green)]"><CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />Selected</span>}
-                                    </span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </section>
-                        );
-                      })}
-
-                      {!quoteMatchesCart && <p role="alert" className="rounded-lg border border-[var(--rm-yellow-bg)] bg-[#fffaf0] px-3 py-2 text-xs text-[var(--rm-yellow)]">Your cart has changed since these rates were calculated. Refresh delivery rates before continuing.</p>}
-                      {quoteAlmostExpired && <p className="rounded-lg border border-[var(--rm-yellow-bg)] bg-[#fffaf0] px-3 py-2 text-xs text-[var(--rm-yellow)]">These delivery rates expire soon. Confirm and complete checkout now, or refresh the rates.</p>}
-                      {quoteExpired && <p role="alert" className="rounded-lg border border-[var(--rm-red-bg)] bg-[var(--rm-red-bg)] px-3 py-2 text-xs text-[var(--rm-red)]">These delivery rates have expired. Refresh rates to continue.</p>}
-
-                      <div className="flex flex-col gap-3 rounded-lg border border-[var(--rm-border)] p-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <p className="text-xs font-semibold text-[var(--rm-ink)]">Selected delivery total</p>
-                          <p className="mt-1 text-xl font-extrabold text-[var(--rm-coral-dark)]">{formatNaira(selectedDeliveryFee)}</p>
-                          <p className="mt-0.5 text-xs text-[var(--rm-muted)]">One delivery option is charged for each seller package.</p>
-                        </div>
-                        <button type="button" onClick={handleConfirmDeliveryOptions} disabled={!quoteMatchesCart || !allPackagesSelected || quoteExpired || confirmingRates} className="rm-button rm-button-secondary min-h-11">
-                          {confirmingRates ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Saving choices</> : quoteConfirmed ? <><CheckCircle2 className="h-4 w-4" aria-hidden="true" />Delivery confirmed</> : <>Confirm delivery choices<ArrowRight className="h-4 w-4" aria-hidden="true" /></>}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </section>
-
-                {/* Payment notice */}
-                <section className="rounded-xl border p-4 sm:p-5" style={{ borderColor: "#dcebe2", background: "#f5faf7" }}>
-                  <div className="flex items-start gap-3">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-white text-[var(--rm-green)]">
-                      <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-bold text-[var(--rm-ink)]">Secure payment with Paystack</h2>
-                      <p className="mt-1 text-xs leading-5 text-[var(--rm-muted)]">You’ll be redirected to Paystack to pay for all products and selected deliveries in one checkout. ReMarket confirms payment with Paystack before processing your order.</p>
-                      <div className="mt-3 flex flex-wrap gap-2 text-xs font-semibold text-[var(--rm-muted)]">
-                        <span className="rounded-md bg-white px-2.5 py-1">Cards</span>
-                        <span className="rounded-md bg-white px-2.5 py-1">Bank transfer</span>
-                        <span className="rounded-md bg-white px-2.5 py-1">USSD</span>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-
-                {quoteError && <div role="alert" className="rounded-lg border border-[var(--rm-red-bg)] bg-[var(--rm-red-bg)] p-3 text-xs leading-5 text-[var(--rm-red)]">{quoteError}</div>}
-                {submitError && <div role="alert" className="rounded-lg border border-[var(--rm-red-bg)] bg-[var(--rm-red-bg)] p-3 text-xs leading-5 text-[var(--rm-red)]">{submitError}</div>}
-              </form>
             </div>
 
-            {/* Order summary */}
-            <aside className="min-w-0 lg:sticky lg:top-24">
-              <section className="rm-panel overflow-hidden">
-                <header className="rm-panel-header">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--rm-coral-dark)]">Order summary</p>
-                    <h2 className="mt-0.5 text-base font-bold text-[var(--rm-ink)]">Your items</h2>
-                  </div>
-                  <span className="rounded-full bg-[var(--rm-coral-soft)] px-2.5 py-1 text-xs font-bold text-[var(--rm-coral-dark)]">{itemCount} items</span>
-                </header>
+            <div className="rm2-form-grid rm2-form-grid--2">
+              <div className="rm2-field">
+                <label htmlFor="deliveryRecipient" className="rm2-label">Recipient full name{req}</label>
+                <input id="deliveryRecipient" name="deliveryRecipient" value={form.deliveryRecipient} onChange={(event) => updateField("deliveryRecipient", event.target.value)} placeholder="Who will receive the order" autoComplete="name" minLength={2} maxLength={100} required className="rm2-input" />
+              </div>
+              <div className="rm2-field">
+                <label htmlFor="deliveryPhone" className="rm2-label">Phone number{req}</label>
+                <input id="deliveryPhone" name="deliveryPhone" type="tel" inputMode="tel" value={form.deliveryPhone} onChange={(event) => updateField("deliveryPhone", event.target.value)} placeholder="0801 234 5678" autoComplete="tel" maxLength={30} pattern="[+]?[0-9() -]{7,30}" required className="rm2-input" />
+              </div>
+              <div className="rm2-field rm2-span-2">
+                <label htmlFor="deliveryAddress" className="rm2-label">Street address{req}</label>
+                <textarea id="deliveryAddress" name="deliveryAddress" value={form.deliveryAddress} onChange={(event) => updateField("deliveryAddress", event.target.value)} placeholder="House number, street, estate or building" autoComplete="street-address" rows={2} minLength={5} maxLength={300} required className="rm2-textarea" style={{ minHeight: 72 }} />
+              </div>
+              <div className="rm2-field rm2-span-2">
+                <label htmlFor="deliveryArea" className="rm2-label">Area / neighbourhood{req}</label>
+                <AreaAutocomplete
+                  id="deliveryArea"
+                  value={form.deliveryArea}
+                  onChange={(value) => {
+                    setForm((current) => ({ ...current, deliveryArea: value, deliveryLga: "", deliveryState: "" }));
+                    resetQuoteState();
+                  }}
+                  onSelect={(selected: AreaSelection) => {
+                    setForm((current) => ({ ...current, deliveryArea: selected.area, deliveryLga: selected.lga, deliveryState: selected.state }));
+                    resetQuoteState();
+                  }}
+                  placeholder="Search your area, e.g. Lekki Phase 1"
+                />
+                <p className="rm2-hint">Pick a suggestion to fill the LGA and state, or type them below.</p>
+              </div>
+              <div className="rm2-field">
+                <label htmlFor="deliveryLga" className="rm2-label">LGA{req}</label>
+                <input id="deliveryLga" name="deliveryLga" value={form.deliveryLga} onChange={(event) => updateField("deliveryLga", event.target.value)} placeholder="e.g. Ikeja" autoComplete="address-level3" minLength={2} maxLength={100} required className="rm2-input" />
+              </div>
+              <div className="rm2-field">
+                <label htmlFor="deliveryState" className="rm2-label">State{req}</label>
+                <input id="deliveryState" name="deliveryState" value={form.deliveryState} onChange={(event) => updateField("deliveryState", event.target.value)} placeholder="e.g. Lagos" autoComplete="address-level1" minLength={2} maxLength={100} required className="rm2-input" />
+              </div>
+              <div className="rm2-field">
+                <label htmlFor="deliveryLandmark" className="rm2-label">Nearby landmark <span className="rm2-optional">(optional)</span></label>
+                <input id="deliveryLandmark" name="deliveryLandmark" value={form.deliveryLandmark} onChange={(event) => updateField("deliveryLandmark", event.target.value)} placeholder="e.g. Opposite the filling station" maxLength={150} className="rm2-input" />
+              </div>
+              <div className="rm2-field">
+                <label htmlFor="deliveryNotes" className="rm2-label">Delivery notes <span className="rm2-optional">(optional)</span></label>
+                <input id="deliveryNotes" name="deliveryNotes" value={form.deliveryNotes} onChange={(event) => updateField("deliveryNotes", event.target.value)} placeholder="Gate code, best time to call…" maxLength={300} className="rm2-input" />
+              </div>
+            </div>
 
-                <div className="max-h-[420px] space-y-4 overflow-y-auto p-4">
-                  {groups.map((group) => (
-                    <section key={group.businessId} className="overflow-hidden rounded-lg border border-[var(--rm-border)]">
-                      <div className="flex items-center gap-2 border-b border-[var(--rm-border)] bg-[var(--rm-surface-muted)] px-3 py-2.5">
-                        <Store className="h-3.5 w-3.5 shrink-0 text-[var(--rm-coral-dark)]" aria-hidden="true" />
-                        <p className="min-w-0 flex-1 truncate text-xs font-bold text-[var(--rm-ink)]">{group.businessName}</p>
-                        <span className="text-[10px] text-[var(--rm-muted)]">{group.items.length} product(s)</span>
+            <div className="mt-4 flex flex-col gap-3 rounded-2xl bg-[#f8f9fa] p-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="flex items-start gap-2 text-[12.5px] leading-relaxed text-[var(--rm2-muted)]">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rm2-green)]" aria-hidden="true" />
+                Shared with the courier only to deliver this order.
+              </p>
+              <button type="button" onClick={handleGetDeliveryRates} disabled={!validCart || quoting} className="rm2-btn rm2-btn-primary shrink-0">
+                {quoting ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Finding couriers…</> : <><Truck className="h-4 w-4" aria-hidden="true" />{quote ? "Update delivery options" : "Get delivery options"}</>}
+              </button>
+            </div>
+          </section>
+
+          {/* ------------------------------------------------ Step 2 */}
+          <section className="rm2-panel rm2-panel--pad" aria-labelledby="checkout-delivery-heading">
+            <div className="rm2-step-head mb-4">
+              <span className="rm2-step-num" data-state={quoteConfirmed ? "done" : undefined}>{quoteConfirmed ? <Check /> : <Truck />}</span>
+              <div className="min-w-0 flex-1">
+                <p className="rm2-step-kicker">Step 2</p>
+                <h2 id="checkout-delivery-heading" className="rm2-step-title">Choose delivery for each seller</h2>
+              </div>
+              {quote && (
+                <button type="button" onClick={handleGetDeliveryRates} disabled={quoting} className="rm2-btn rm2-btn-quiet rm2-btn-sm">
+                  <RefreshCw className={`h-4 w-4 ${quoting ? "animate-spin" : ""}`} aria-hidden="true" />Refresh
+                </button>
+              )}
+            </div>
+
+            {!quote ? (
+              <div className="rounded-2xl border border-dashed border-[var(--rm2-line-strong)] px-4 py-8 text-center">
+                <Package className="mx-auto h-7 w-7 text-[var(--rm2-orange)]" aria-hidden="true" />
+                <p className="mt-2 text-[14px] font-bold text-[var(--rm2-ink)]">No delivery prices yet</p>
+                <p className="mx-auto mt-1 max-w-sm text-[12.5px] leading-relaxed text-[var(--rm2-muted)]">Fill in your address above and tap “Get delivery options” to compare couriers.</p>
+              </div>
+            ) : (
+              <div className="rm2-stack">
+                {quote.packages.map((pack, index) => {
+                  const group = groups.find((item) => item.businessId === pack.businessId);
+                  const selectedKey = selectedRateKeys[pack.id] ?? "";
+                  return (
+                    <fieldset key={pack.id} className="min-w-0 rounded-2xl bg-[#fafafa] p-3 sm:p-4">
+                      <legend className="sr-only">Delivery for {group?.businessName ?? pack.businessName}</legend>
+                      <div className="mb-3 flex items-center gap-2.5">
+                        <span className="rm2-store-icon"><Store aria-hidden="true" /></span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[14px] font-extrabold text-[var(--rm2-ink)]">{group?.businessName ?? pack.businessName}</p>
+                          <p className="truncate text-[12px] text-[var(--rm2-muted)]">
+                            Parcel {pack.parcelNumber || index + 1} · {pack.items.map((item) => `${item.productName} × ${item.quantity}`).join(", ")}
+                          </p>
+                        </div>
                       </div>
-                      <div className="divide-y divide-[var(--rm-border)] px-3">
-                        {group.items.map((item) => {
-                          const oldLine = item.originalPrice !== null ? item.originalPrice * item.quantity : null;
-                          const showOld = oldLine !== null && Number.isSafeInteger(oldLine) && oldLine > (item.lineTotal ?? 0);
+                      <div className="rm2-rate-grid">
+                        {pack.rates.map((rate) => {
+                          const key = rateKey(rate);
+                          const selected = selectedKey === key;
                           return (
-                            <div key={item.id} className="flex gap-3 py-3">
-                              <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--rm-border)] bg-[var(--rm-surface-muted)]">
-                                {item.imageUrl ? <img src={item.imageUrl} alt={item.name} loading="lazy" className="h-full w-full object-contain p-0" /> : <Package className="h-5 w-5 text-[var(--rm-subtle)]" aria-hidden="true" />}
-                                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-[var(--rm-coral)] px-1 text-[9px] font-bold text-white">{item.quantity}</span>
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="line-clamp-2 text-xs font-semibold leading-4 text-[var(--rm-ink)]">{item.name}</p>
-                                <p className="mt-1 text-[11px] text-[var(--rm-muted)]">Qty {item.quantity}</p>
-                                <div className="mt-1 flex items-center justify-between gap-2">
-                                  <span className="text-[11px] text-[var(--rm-muted)]">{item.unitPrice !== null ? `${formatNaira(item.unitPrice)} each` : "Price unavailable"}</span>
-                                  <span className="text-xs font-bold text-[var(--rm-ink)]">{item.lineTotal !== null ? formatNaira(item.lineTotal) : "—"}</span>
-                                </div>
-                                {showOld && <p className="text-right text-[10px] text-[var(--rm-subtle)] line-through">{formatNaira(oldLine!)}</p>}
-                              </div>
-                            </div>
+                            <label key={key} className="rm2-rate">
+                              <input type="radio" name={`courier-${pack.id}`} value={key} checked={selected} onChange={() => selectCourier(pack.id, key)} />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-start justify-between gap-2">
+                                  <span className="text-[13.5px] font-bold text-[var(--rm2-ink)]">{rate.courierName}</span>
+                                  <span className="text-[14.5px] font-extrabold tabular-nums text-[var(--rm2-ink)]">{formatNaira(rate.amount)}</span>
+                                </span>
+                                {rate.serviceType && <span className="mt-0.5 block text-[12px] text-[var(--rm2-muted)]">{rate.serviceType}</span>}
+                                <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--rm2-muted)]">
+                                  <span className="inline-flex items-center gap-1"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />{formatEta(rate.eta)}</span>
+                                  {rate.pickupEta && <span>Pickup: {rate.pickupEta}</span>}
+                                </span>
+                              </span>
+                            </label>
                           );
                         })}
                       </div>
-                    </section>
+                    </fieldset>
+                  );
+                })}
+
+                {!quoteMatchesCart && <Notice tone="warning">Your cart changed since these rates were calculated. Refresh delivery options to continue.</Notice>}
+                {quoteAlmostExpired && <Notice tone="warning">These delivery rates expire soon. Confirm and pay now, or refresh them.</Notice>}
+                {quoteExpired && <Notice tone="error">These delivery rates have expired. Refresh them to continue.</Notice>}
+
+                <div className="flex flex-col gap-3 rounded-2xl bg-[#f8f9fa] p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-[12px] font-semibold text-[var(--rm2-muted)]">Delivery total</p>
+                    <p className="text-[20px] font-extrabold tabular-nums text-[var(--rm2-ink)]">{formatNaira(selectedDeliveryFee)}</p>
+                  </div>
+                  <button type="button" onClick={handleConfirmDeliveryOptions} disabled={!quoteMatchesCart || !allPackagesSelected || quoteExpired || confirmingRates} className={`rm2-btn ${quoteConfirmed ? "rm2-btn-green" : "rm2-btn-dark"}`}>
+                    {confirmingRates ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Saving…</> : quoteConfirmed ? <><CheckCircle2 className="h-4 w-4" aria-hidden="true" />Delivery confirmed</> : <>{allPackagesSelected ? "Confirm delivery" : `Pick ${quote.packages.length - selectedRates.length} more`}<ArrowRight className="h-4 w-4" aria-hidden="true" /></>}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* ------------------------------------------------ Step 3 */}
+          <section className="rm2-secure" aria-labelledby="checkout-pay-heading">
+            <span className="rm2-step-num" data-state="done"><ShieldCheck /></span>
+            <div className="min-w-0">
+              <p className="rm2-step-kicker">Step 3</p>
+              <h2 id="checkout-pay-heading" className="rm2-step-title">Pay securely with Paystack</h2>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--rm2-muted)]">One payment covers every product and delivery. ReMarket confirms it with Paystack before your order is processed.</p>
+              <div className="rm2-paymethods"><span>Card</span><span>Bank transfer</span><span>USSD</span></div>
+            </div>
+          </section>
+
+          {quoteError && <Notice tone="error">{quoteError}</Notice>}
+          {submitError && <Notice tone="error">{submitError}</Notice>}
+        </form>
+
+        {/* ------------------------------------------------ Summary */}
+        <aside className="rm2-cart-aside">
+          <section className="rm2-panel" aria-labelledby="checkout-summary-heading">
+            <header className="flex items-center justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
+              <h2 id="checkout-summary-heading" className="rm2-panel-title">Order summary</h2>
+              <StatusPill tone="brand">{itemCount} {itemCount === 1 ? "item" : "items"}</StatusPill>
+            </header>
+
+            <div className="max-h-[340px] overflow-y-auto px-4 pt-2 sm:px-5">
+              {groups.map((group) => (
+                <div key={group.businessId} className="py-2">
+                  <p className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--rm2-muted)]"><Store className="h-3.5 w-3.5" aria-hidden="true" />{group.businessName}</p>
+                  {group.items.map((item) => (
+                    <div key={item.id} className="rm2-mini-line">
+                      <span className="rm2-mini-img">
+                        {item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" /> : <Package aria-hidden="true" />}
+                        <span className="rm2-mini-qty">{item.quantity}</span>
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="line-clamp-2 text-[13px] font-semibold leading-snug text-[var(--rm2-ink)]">{item.name}</span>
+                        <span className="text-[12px] text-[var(--rm2-muted)]">{item.unitPrice !== null ? `${formatNaira(item.unitPrice)} each` : "Price unavailable"}</span>
+                      </span>
+                      <span className="text-[13.5px] font-bold tabular-nums text-[var(--rm2-ink)]">{item.lineTotal !== null ? formatNaira(item.lineTotal) : "—"}</span>
+                    </div>
                   ))}
                 </div>
-
-                <div className="border-t border-[var(--rm-border)] p-4 sm:p-5">
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <span className="text-[var(--rm-muted)]">Products subtotal</span>
-                      <span className="font-bold text-[var(--rm-ink)]">{formatNaira(subtotal)}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <span className="text-[var(--rm-muted)]">Delivery</span>
-                      <span className="font-bold text-[var(--rm-ink)]">{quote && allPackagesSelected ? formatNaira(selectedDeliveryFee) : "Choose options"}</span>
-                    </div>
-                  </div>
-                  <div className="my-4 h-px bg-[var(--rm-border)]" />
-                  <div className="flex items-end justify-between gap-3">
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--rm-muted)]">Total to pay</p>
-                      <p className="mt-1 text-2xl font-extrabold tracking-tight text-[var(--rm-coral-dark)]">{quote && allPackagesSelected ? formatNaira(displayedTotal) : formatNaira(subtotal)}</p>
-                    </div>
-                    <span className="mb-1 rounded-md bg-[var(--rm-surface-muted)] px-2.5 py-1 text-[10px] font-bold text-[var(--rm-muted)]">NGN</span>
-                  </div>
-                  {!quoteConfirmed && <p className="mt-2 text-xs leading-5 text-[var(--rm-muted)]">{quote ? "Confirm each seller’s delivery service to calculate your final amount." : "Delivery charges are not included yet. Get delivery options to calculate the final total."}</p>}
-                  {quoteConfirmed && <p className="mt-2 text-xs leading-5 text-[var(--rm-green)]">Delivery selections confirmed. This is the amount that will be sent to Paystack.</p>}
-
-                  <button type="button" onClick={() => formRef.current?.requestSubmit()} disabled={!canSubmitPayment} className="rm-button rm-button-primary mt-5 min-h-12 w-full">
-                    {submitting ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Connecting to Paystack</> : <><CreditCard className="h-4 w-4" aria-hidden="true" />Pay securely with Paystack<ArrowRight className="h-4 w-4" aria-hidden="true" /></>}
-                  </button>
-
-                  {!validCart && <p className="mt-2 text-center text-xs leading-5 text-[var(--rm-red)]">Resolve unavailable products before checkout.</p>}
-                  {validCart && !quote && <p className="mt-2 text-center text-xs leading-5 text-[var(--rm-muted)]">Enter your address and get delivery options to continue.</p>}
-                  {quote && !quoteConfirmed && <p className="mt-2 text-center text-xs leading-5 text-[var(--rm-muted)]">Confirm your delivery choices before payment.</p>}
-                  <div className="mt-4 flex items-start gap-2 rounded-lg bg-[var(--rm-surface-muted)] p-3">
-                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rm-green)]" aria-hidden="true" />
-                    <p className="text-xs leading-5 text-[var(--rm-muted)]">Your payment is processed on Paystack. ReMarket never receives or stores your card PIN or full card details.</p>
-                  </div>
-                  <Link href="/cart" className="rm-button rm-button-quiet mt-3 w-full">
-                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to cart
-                  </Link>
-                </div>
-              </section>
-            </aside>
-          </div>
-
-          {/* Mobile fixed summary/action bar */}
-          <div className="fixed inset-x-0 bottom-[64px] z-30 border-t border-[var(--rm-border)] bg-white px-4 py-3 shadow-[0_-6px_18px_rgba(23,32,42,0.07)] lg:hidden">
-            <div className="mx-auto flex max-w-3xl items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold text-[var(--rm-muted)]">{quoteConfirmed ? "Total to pay" : "Products subtotal"}</p>
-                <p className="truncate text-lg font-extrabold text-[var(--rm-coral-dark)]">{formatNaira(quoteConfirmed ? displayedTotal : subtotal)}</p>
-              </div>
-              <button type="button" onClick={() => formRef.current?.requestSubmit()} disabled={!canSubmitPayment} className="rm-button rm-button-primary min-h-11 min-w-[158px]">
-                {submitting ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CreditCard className="h-4 w-4" aria-hidden="true" />}
-                {submitting ? "Connecting…" : "Pay with Paystack"}
-              </button>
+              ))}
             </div>
-          </div>
 
-          <footer className="mt-10 hidden items-center justify-center gap-3 pb-4 text-xs text-[var(--rm-subtle)] lg:flex">
-            <span className="h-px w-12 bg-[var(--rm-border)]" />
-            <span>ReMarket · Find it nearby</span>
-            <span className="h-px w-12 bg-[var(--rm-border)]" />
-          </footer>
+            <div className="border-t border-[var(--rm2-line)] p-4 sm:p-5">
+              <div className="rm2-summary-row"><span>Products</span><strong>{formatNaira(subtotal)}</strong></div>
+              <div className="rm2-summary-row"><span>Delivery</span><strong>{quote && allPackagesSelected ? formatNaira(selectedDeliveryFee) : "—"}</strong></div>
+              {couponDiscount > 0 && (
+                <div className="rm2-summary-row text-[var(--rm2-green)]"><span>Discount ({appliedCoupon?.code})</span><strong>-{formatNaira(couponDiscount)}</strong></div>
+              )}
+              <div className="my-2">
+                <CouponField applied={appliedCoupon} deliveryFee={selectedDeliveryFee} disabled={submitting} onApply={setAppliedCoupon} />
+              </div>
+              <div className="rm2-summary-total">
+                <span>Total to pay</span>
+                <strong>{formatNaira(quote && allPackagesSelected ? displayedTotal : subtotal - couponDiscount)}</strong>
+              </div>
+              <p className={`mt-2 text-[12.5px] leading-relaxed ${quoteConfirmed ? "text-[var(--rm2-green)]" : "text-[var(--rm2-muted)]"}`}>
+                {quoteConfirmed
+                  ? "Delivery confirmed. This exact amount goes to Paystack."
+                  : quote
+                    ? "Confirm each seller’s delivery to finalise your total."
+                    : "Delivery isn’t included yet. Get delivery options to see your final total."}
+              </p>
+
+              <button type="button" onClick={() => formRef.current?.requestSubmit()} disabled={!canSubmitPayment} className="rm2-btn rm2-btn-primary rm2-btn-lg rm2-btn-block mt-4">
+                {submitting ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Connecting to Paystack…</> : <><CreditCard className="h-4 w-4" aria-hidden="true" />Pay {formatNaira(quoteConfirmed ? displayedTotal : subtotal)}</>}
+              </button>
+              {!validCart && <p className="mt-2 text-center text-[12px] text-[#b42318]">Resolve unavailable products before checkout.</p>}
+              {validCart && !quoteConfirmed && <p className="mt-2 text-center text-[12px] text-[var(--rm2-muted)]">{quote ? "Confirm delivery to enable payment." : "Get delivery options to continue."}</p>}
+              <p className="mt-3 flex items-start gap-2 text-[11.5px] leading-relaxed text-[var(--rm2-muted)]">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rm2-green)]" aria-hidden="true" />
+                Paid on Paystack. ReMarket never sees or stores your card PIN or full card details.
+              </p>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      {/* Mobile pay bar (the tab bar is hidden on checkout, so it sits flush at the bottom) */}
+      <div className="rm2-checkoutbar" data-bottom="flush" role="region" aria-label="Payment">
+        <div className="rm2-checkoutbar-total">
+          <p>{quoteConfirmed ? "Total to pay" : currentStep === 1 ? "Products · add address next" : "Products · confirm delivery"}</p>
+          <strong>{formatNaira(quoteConfirmed ? displayedTotal : subtotal)}</strong>
         </div>
-      </main>
-      <MobileBottomNav />
-    </>
+        <button type="button" onClick={() => formRef.current?.requestSubmit()} disabled={!canSubmitPayment} className="rm2-btn rm2-btn-primary">
+          {submitting ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CreditCard className="h-4 w-4" aria-hidden="true" />}
+          {submitting ? "Connecting…" : "Pay now"}
+        </button>
+      </div>
+    </StorefrontShell>
   );
 }

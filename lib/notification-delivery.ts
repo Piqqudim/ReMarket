@@ -80,7 +80,7 @@ async function finishAttempt(input: {
 async function processOne(claim: Claimed): Promise<{ deliveryId: string; channel: string; result: string }> {
   const delivery = await prisma.notificationDelivery.findUnique({
     where: { id: claim.id },
-    include: { notification: { include: { user: { select: { email: true, name: true } } } } },
+    include: { notification: { include: { user: { select: { email: true, name: true, emailVerifiedAt: true } } } } },
   });
   if (!delivery) return { deliveryId: claim.id, channel: claim.channel, result: "MISSING" };
   const notification = delivery.notification;
@@ -104,6 +104,15 @@ async function processOne(claim: Claimed): Promise<{ deliveryId: string; channel
 
   try {
     if (claim.channel === NotificationChannel.EMAIL) {
+      if (!notification.user.emailVerifiedAt) {
+        await finishAttempt({
+          deliveryId: claim.id,
+          attemptNumber: claim.attemptCount,
+          status: NotificationDeliveryStatus.CANCELLED,
+          error: "The account email address is not verified.",
+        });
+        return { deliveryId: claim.id, channel: claim.channel, result: "CANCELLED_EMAIL_UNVERIFIED" };
+      }
       const sent = await sendNotificationEmail({ to: notification.user.email, title: notification.title, message: notification.message, href, idempotencyKey: claim.id });
       await finishAttempt({ deliveryId: claim.id, attemptNumber: claim.attemptCount, status: NotificationDeliveryStatus.SENT, providerMessageId: sent.id });
       return { deliveryId: claim.id, channel: claim.channel, result: "SENT" };

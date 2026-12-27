@@ -8,6 +8,7 @@ import {
 import { NextResponse } from "next/server";
 
 import { createNotification } from "@/lib/notifications";
+import { getSellerOrderRefundableAmount, summarizeSellerOrderRefunds } from "@/lib/seller-order-refunds";
 import { prisma } from "@/lib/prisma";
 import { requireSellerAccount } from "@/lib/seller-auth";
 
@@ -18,6 +19,7 @@ export const runtime = "nodejs";
 const MAX_ORDER_ID_LENGTH = 100;
 const MAX_REQUEST_BODY_BYTES = 8 * 1024;
 const MAX_TRANSACTION_RETRIES = 3;
+const MAX_PRISMA_INT = 2_147_483_647;
 
 const noStore = {
   "Cache-Control": "private, no-store, max-age=0, must-revalidate",
@@ -124,15 +126,17 @@ async function readJsonBody(
    - A seller cannot manually mark an order delivered.
    - Courier pickup and delivery are provider-confirmed
      events handled by the Shipbubble webhook.
-   - Rejecting a paid order is disabled until the refund
-     workflow is implemented; otherwise customer funds
-     could remain unrefunded after stock is restored.
+   - Rejecting a paid order is allowed only after the full
+     seller-order item allocation has been processed by Paystack.
+   - Delivery fees remain parent-order scoped and are not
+     included in the seller-order refund allocation.
 ========================================================= */
 
 const allowedTransitions: Partial<Record<SellerOrderStatus, SellerOrderStatus[]>> = {
-  [SellerOrderStatus.PENDING_ACCEPTANCE]: [SellerOrderStatus.ACCEPTED],
-  [SellerOrderStatus.ACCEPTED]: [SellerOrderStatus.PROCESSING],
-  [SellerOrderStatus.PROCESSING]: [SellerOrderStatus.READY_FOR_DISPATCH],
+  [SellerOrderStatus.PENDING_ACCEPTANCE]: [SellerOrderStatus.ACCEPTED, SellerOrderStatus.REJECTED],
+  [SellerOrderStatus.ACCEPTED]: [SellerOrderStatus.PROCESSING, SellerOrderStatus.REJECTED],
+  [SellerOrderStatus.PROCESSING]: [SellerOrderStatus.READY_FOR_DISPATCH, SellerOrderStatus.REJECTED],
+  [SellerOrderStatus.READY_FOR_DISPATCH]: [SellerOrderStatus.REJECTED],
 };
 
 /* =========================================================
@@ -224,6 +228,12 @@ const notificationDetails: Partial<Record<SellerOrderStatus, OrderNotificationDe
     message: "The seller has prepared your parcel. Courier booking is the next step.",
     priority: NotificationPriority.NORMAL,
   },
+  [SellerOrderStatus.REJECTED]: {
+    type: NotificationType.ORDER_STATUS_UPDATED,
+    title: "Seller order rejected after refund",
+    message: "The seller has rejected this seller order after the related refund was processed.",
+    priority: NotificationPriority.HIGH,
+  },
 };
 
 /* =========================================================
@@ -275,6 +285,9 @@ async function updateSellerOrderStatus(input: {
               businessId: input.businessId,
             },
             include: {
+              items: { select: { id: true, productId: true, quantity: true, inventoryReserved: true } },
+              shipments: { select: { id: true } },
+              refunds: { select: { amount: true, status: true } },
               order: {
                 select: {
                   id: true,
@@ -285,10 +298,11 @@ async function updateSellerOrderStatus(input: {
                   payments: {
                     where: {
                       provider: "PAYSTACK",
-                      status: "SUCCESS",
+                      status: { in: ["SUCCESS", "PARTIALLY_REFUNDED", "REFUNDED"] },
                     },
                     select: {
                       id: true,
+                      status: true,
                       paidAt: true,
                     },
                   },
@@ -303,18 +317,37 @@ async function updateSellerOrderStatus(input: {
           if (!existing) return { kind: "NOT_FOUND" };
 
           // Never expose seller fulfilment controls for an unpaid order.
-          const paymentVerified =
+          const paymentWasVerified =
             existing.order.paidAt !== null &&
             existing.order.payments.some((payment) => payment.paidAt !== null);
+          const paymentStillSupportsFulfilment = existing.order.payments.some((payment) =>
+            payment.paidAt !== null && (payment.status === "SUCCESS" || payment.status === "PARTIALLY_REFUNDED"),
+          );
 
-          if (!paymentVerified || existing.order.status === OrderStatus.PENDING_PAYMENT) {
+          if (!paymentWasVerified || existing.order.status === OrderStatus.PENDING_PAYMENT) {
+            return { kind: "PAYMENT_REQUIRED" };
+          }
+          if (input.requestedStatus !== SellerOrderStatus.REJECTED && !paymentStillSupportsFulfilment) {
             return { kind: "PAYMENT_REQUIRED" };
           }
 
-          // Rejection after successful payment requires a refund workflow.
-          // Do not restore reserved stock while leaving the buyer's payment unrefunded.
+          // Rejection is available only after Paystack has processed a
+          // seller-order-scoped refund for the full item allocation.
+          // The parent's shared delivery fee is handled separately by Admin.
           if (input.requestedStatus === SellerOrderStatus.REJECTED) {
-            return { kind: "PAID_REJECTION_REQUIRES_REFUND" };
+            if (existing.shipments.length > 0 || existing.inventoryReleasedAt !== null) {
+              return { kind: "PAID_REJECTION_REQUIRES_REFUND" };
+            }
+            const refundSummary = summarizeSellerOrderRefunds(existing.refunds);
+            let requiredRefundAmount = 0;
+            try {
+              requiredRefundAmount = getSellerOrderRefundableAmount(existing);
+            } catch {
+              return { kind: "PAID_REJECTION_REQUIRES_REFUND" };
+            }
+            if (refundSummary.hasOpenRefund || refundSummary.processedAmount !== requiredRefundAmount) {
+              return { kind: "PAID_REJECTION_REQUIRES_REFUND" };
+            }
           }
 
           const allowed = allowedTransitions[existing.status] ?? [];
@@ -337,6 +370,9 @@ async function updateSellerOrderStatus(input: {
             ...(input.requestedStatus === SellerOrderStatus.READY_FOR_DISPATCH
               ? { readyForDispatchAt: now }
               : {}),
+            ...(input.requestedStatus === SellerOrderStatus.REJECTED
+              ? { rejectedAt: now, inventoryReleasedAt: now }
+              : {}),
           };
 
           const updated = await tx.sellerOrder.updateMany({
@@ -345,11 +381,38 @@ async function updateSellerOrderStatus(input: {
               sellerId: input.sellerId,
               businessId: input.businessId,
               status: existing.status,
+              ...(input.requestedStatus === SellerOrderStatus.REJECTED ? { inventoryReleasedAt: null } : {}),
             },
             data: updateData,
           });
 
           if (updated.count !== 1) return { kind: "CONFLICT" };
+
+          if (input.requestedStatus === SellerOrderStatus.REJECTED) {
+            for (const item of existing.items) {
+              if (!item.inventoryReserved || !item.productId) continue;
+              if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
+                throw new OrderUpdateError("An order item has an invalid quantity. Inventory could not be restored.", 409);
+              }
+              const inventory = await tx.product.findUnique({
+                where: { id: item.productId },
+                select: { businessId: true, stockQuantity: true },
+              });
+              if (!inventory) continue;
+              if (inventory.businessId !== existing.businessId) {
+                throw new OrderUpdateError("A product does not belong to this seller. Inventory was not restored.", 409);
+              }
+              if (inventory.stockQuantity === null) continue;
+              if (!Number.isSafeInteger(inventory.stockQuantity) || inventory.stockQuantity < 0 || inventory.stockQuantity > MAX_PRISMA_INT - item.quantity) {
+                throw new OrderUpdateError("The current stock quantity cannot be safely restored. Contact ReMarket support.", 409);
+              }
+              const restored = await tx.product.updateMany({
+                where: { id: item.productId, businessId: existing.businessId, stockQuantity: inventory.stockQuantity },
+                data: { stockQuantity: { increment: item.quantity } },
+              });
+              if (restored.count !== 1) throw new OrderUpdateError("Inventory changed while rejection was processing. Refresh and try again.", 409);
+            }
+          }
 
           const siblingOrders = await tx.sellerOrder.findMany({
             where: { orderId: existing.orderId },
@@ -479,13 +542,6 @@ export async function PATCH(request: Request, context: RouteContext) {
         409,
       );
     }
-    if (nextStatus === SellerOrderStatus.REJECTED) {
-      return jsonError(
-        "Rejecting a paid order requires a refund workflow. This action is currently disabled so a buyer is not left without their products or a refund. Contact ReMarket support for this order.",
-        409,
-      );
-    }
-
     const result = await updateSellerOrderStatus({
       sellerOrderId: sellerOrderId.trim(),
       sellerId: access.user.id,
@@ -504,7 +560,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
     if (result.kind === "PAID_REJECTION_REQUIRES_REFUND") {
       return jsonError(
-        "This paid order cannot be rejected until its refund has been arranged.",
+        "This seller order can only be rejected after Paystack has processed a refund for its full item amount and no courier shipment has been booked. Delivery fees are handled separately by Admin.",
         409,
       );
     }

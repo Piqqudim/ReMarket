@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma, SellerOrderStatus } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { getSellerOrderRefundableAmount, summarizeSellerOrderRefunds } from "@/lib/seller-order-refunds";
 import { requireSellerAccount } from "@/lib/seller-auth";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +11,12 @@ export const runtime = "nodejs";
 
 const MAX_PAGE = 100_000;
 const MAX_LIMIT = 50;
+const REJECTABLE_SELLER_ORDER_STATUSES: ReadonlySet<SellerOrderStatus> = new Set([
+  SellerOrderStatus.PENDING_ACCEPTANCE,
+  SellerOrderStatus.ACCEPTED,
+  SellerOrderStatus.PROCESSING,
+  SellerOrderStatus.READY_FOR_DISPATCH,
+]);
 
 const noStore = {
   "Cache-Control": "private, no-store, max-age=0, must-revalidate",
@@ -243,6 +250,10 @@ export async function GET(request: NextRequest) {
           sellerOrderCode: true,
           status: true,
           subtotal: true,
+          sellerFundedDiscount: true,
+          platformFundedDiscount: true,
+          inventoryReleasedAt: true,
+          refunds: { select: { amount: true, status: true } },
           sellerNote: true,
 
           /*
@@ -383,8 +394,30 @@ export async function GET(request: NextRequest) {
 
     const ordersWithDeliveryCounts = orders.map((sellerOrder) => {
       const { deliveryQuote, ...publicOrder } = sellerOrder.order;
+      const refundSummary = summarizeSellerOrderRefunds(sellerOrder.refunds);
+      let requiredRefundAmount = 0;
+      let refundAllocationValid = true;
+      try {
+        requiredRefundAmount = getSellerOrderRefundableAmount(sellerOrder);
+      } catch {
+        // Invalid historical discount data must never make rejection eligible.
+        refundAllocationValid = false;
+      }
+      const canReject =
+        refundAllocationValid &&
+        REJECTABLE_SELLER_ORDER_STATUSES.has(sellerOrder.status) &&
+        sellerOrder.shipments.length === 0 &&
+        sellerOrder.inventoryReleasedAt === null &&
+        !refundSummary.hasOpenRefund &&
+        refundSummary.processedAmount === requiredRefundAmount;
       return {
         ...sellerOrder,
+        refundSummary: {
+          requiredAmount: requiredRefundAmount,
+          processedAmount: refundSummary.processedAmount,
+          hasOpenRefund: refundSummary.hasOpenRefund,
+          canReject,
+        },
         deliveryParcelCount: deliveryQuote?.packages.length ?? 0,
         order: publicOrder,
       };

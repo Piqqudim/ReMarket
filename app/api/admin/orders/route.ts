@@ -74,7 +74,7 @@ function hasVerifiedPaystackPayment(payment: {
 }): boolean {
   return (
     payment.provider?.trim().toUpperCase() === "PAYSTACK" &&
-    payment.status === PaymentStatus.SUCCESS &&
+    (payment.status === PaymentStatus.SUCCESS || payment.status === PaymentStatus.PARTIALLY_REFUNDED || payment.status === PaymentStatus.REFUNDED) &&
     Boolean(payment.providerTransactionId?.trim()) &&
     payment.paidAt !== null
   );

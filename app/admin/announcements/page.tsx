@@ -15,7 +15,6 @@ import {
   Bell,
   Check,
   ChevronRight,
-  ClipboardList,
   FileText,
   History,
   LayoutDashboard,
@@ -166,11 +165,6 @@ const NAV_ITEMS = [
     label: "Products",
     href: "/admin/products",
     icon: Package,
-  },
-  {
-    label: "Requests",
-    href: "/admin/requests",
-    icon: ClipboardList,
   },
   {
     label: "Content",

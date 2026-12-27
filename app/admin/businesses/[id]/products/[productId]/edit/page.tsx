@@ -14,7 +14,6 @@ import {
   BarChart3,
   Check,
   ChevronRight,
-  ClipboardList,
   Eye,
   LayoutDashboard,
   Loader2,
@@ -30,11 +29,17 @@ import {
 } from "lucide-react";
 
 import ProductImageUpload from "@/components/ProductImageUpload";
+import ItemSpecificsEditor, {
+  attributesFromRows,
+  rowsFromAttributes,
+  type SpecificRow,
+} from "@/components/product/ItemSpecificsEditor";
 import {
   DEFAULT_CATEGORIES,
   mergeCategories,
   type ReMarketCategory,
 } from "@/lib/categories";
+import { suggestedSpecifics } from "@/lib/item-specifics-shared";
 
 type Availability = "AVAILABLE" | "ASK_SELLER" | "UNAVAILABLE";
 type BusinessStatus = "ACTIVE" | "INACTIVE" | "PENDING";
@@ -55,6 +60,13 @@ type Product = {
   categoryParentName: string | null;
   price: number | null;
   originalPrice: number | null;
+  stockQuantity: number | null;
+  shippingWeightKg: number | null;
+  shippingLengthCm: number | null;
+  shippingWidthCm: number | null;
+  shippingHeightCm: number | null;
+  attributes: unknown;
+  condition: string;
   availability: Availability;
   keywords: string[];
   imageUrl: string | null;
@@ -94,7 +106,6 @@ const ADMIN_NAV: AdminNavItem[] = [
   { label: "Businesses", href: "/admin/businesses", icon: Store },
   { label: "Public contacts", href: "/admin/public-contacts", icon: Phone },
   { label: "Products", href: "/admin/products", icon: Package },
-  { label: "Requests", href: "/admin/requests", icon: ClipboardList },
   { label: "Content", href: "/admin/content", icon: Megaphone },
 ];
 
@@ -215,6 +226,13 @@ function normalizeProduct(value: unknown): Product | null {
     categoryParentName,
     price: getNumber(value, "price"),
     originalPrice: getNumber(value, "originalPrice"),
+    stockQuantity: getNumber(value, "stockQuantity"),
+    shippingWeightKg: getNumber(value, "shippingWeightKg"),
+    shippingLengthCm: getNumber(value, "shippingLengthCm"),
+    shippingWidthCm: getNumber(value, "shippingWidthCm"),
+    shippingHeightCm: getNumber(value, "shippingHeightCm"),
+    attributes: value.attributes,
+    condition: typeof value.condition === "string" ? value.condition : "NEW",
     availability: isAvailability(value.availability) ? value.availability : "ASK_SELLER",
     keywords,
     imageUrl,
@@ -317,6 +335,13 @@ export default function EditProductPage() {
   const [categoryId, setCategoryId] = useState("");
   const [price, setPrice] = useState("");
   const [originalPrice, setOriginalPrice] = useState("");
+  const [stockQuantity, setStockQuantity] = useState("");
+  const [shippingWeightKg, setShippingWeightKg] = useState("");
+  const [shippingLengthCm, setShippingLengthCm] = useState("");
+  const [shippingWidthCm, setShippingWidthCm] = useState("");
+  const [shippingHeightCm, setShippingHeightCm] = useState("");
+  const [condition, setCondition] = useState("NEW");
+  const [specifics, setSpecifics] = useState<SpecificRow[]>([]);
   const [availability, setAvailability] = useState<Availability>("ASK_SELLER");
   const [status, setStatus] = useState<BusinessStatus>("ACTIVE");
   const [keywords, setKeywords] = useState("");
@@ -387,6 +412,13 @@ export default function EditProductPage() {
         setCategoryId(foundProduct.categoryId ?? "");
         setPrice(formatPriceInput(foundProduct.price));
         setOriginalPrice(formatPriceInput(foundProduct.originalPrice));
+        setStockQuantity(foundProduct.stockQuantity === null ? "" : String(foundProduct.stockQuantity));
+        setShippingWeightKg(foundProduct.shippingWeightKg === null ? "" : String(foundProduct.shippingWeightKg));
+        setShippingLengthCm(foundProduct.shippingLengthCm === null ? "" : String(foundProduct.shippingLengthCm));
+        setShippingWidthCm(foundProduct.shippingWidthCm === null ? "" : String(foundProduct.shippingWidthCm));
+        setShippingHeightCm(foundProduct.shippingHeightCm === null ? "" : String(foundProduct.shippingHeightCm));
+        setCondition(foundProduct.condition);
+        setSpecifics(rowsFromAttributes(foundProduct.attributes));
         setAvailability(foundProduct.availability);
         setStatus(foundProduct.status);
         setKeywords(foundProduct.keywords.join(", "));
@@ -521,12 +553,52 @@ export default function EditProductPage() {
       return;
     }
 
-    setSaving(true);
+    const parsedStockQuantity = stockQuantity.trim() ? Number(stockQuantity.trim()) : null;
+    if (parsedStockQuantity !== null && (
+      !Number.isSafeInteger(parsedStockQuantity) ||
+      parsedStockQuantity < 0 ||
+      parsedStockQuantity > 2_147_483_647
+    )) {
+      setError("Stock quantity must be a whole number of zero or more.");
+      return;
+    }
+
+    const rawShippingValues = [
+      shippingWeightKg,
+      shippingLengthCm,
+      shippingWidthCm,
+      shippingHeightCm,
+    ];
+    const parsedShippingValues = rawShippingValues.map((value) => value.trim() ? Number(value.trim()) : null);
+    if (parsedShippingValues.some((value) => value !== null && (!Number.isFinite(value) || value <= 0 || value > 1000))) {
+      setError("Package weight and dimensions must be positive numbers no greater than 1,000.");
+      return;
+    }
+    const hasAnyShipping = parsedShippingValues.some((value) => value !== null);
+    const hasCompleteShipping = parsedShippingValues.every((value) => value !== null);
+    if (hasAnyShipping && !hasCompleteShipping) {
+      setError("Enter all four package measurements, or clear all four.");
+      return;
+    }
+    if (availability === "AVAILABLE" && parsedPrice !== null && parsedPrice > 0 && !hasCompleteShipping) {
+      setError("Add all four package measurements before marking a fixed-price product as Available.");
+      return;
+    }
 
     const keywordValues = keywords
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean);
+    if (
+      keywordValues.length > 30 ||
+      keywordValues.some((keyword) => keyword.length > 80) ||
+      keywordValues.reduce((total, keyword) => total + keyword.length, 0) > 1500
+    ) {
+      setError("Add up to 30 keywords. Each keyword can contain up to 80 characters, with 1,500 characters combined.");
+      return;
+    }
+
+    setSaving(true);
 
     try {
       const response = await fetch(
@@ -545,6 +617,13 @@ export default function EditProductPage() {
             status,
             keywords: keywordValues,
             images: currentImages,
+            stockQuantity: parsedStockQuantity,
+            shippingWeightKg: parsedShippingValues[0],
+            shippingLengthCm: parsedShippingValues[1],
+            shippingWidthCm: parsedShippingValues[2],
+            shippingHeightCm: parsedShippingValues[3],
+            condition,
+            attributes: attributesFromRows(specifics),
           }),
         },
       );
@@ -744,11 +823,35 @@ export default function EditProductPage() {
                     {price.trim() && <p className="mt-2 font-semibold">Current price preview: <span className="text-[#9F2D18]">{formatNaira(Number(price))}</span></p>}
                     {price.trim() && originalPrice.trim() && Number(originalPrice) > Number(price) && Number(price) > 0 && <p className="mt-1">Original price: <span className="line-through">{formatNaira(Number(originalPrice))}</span> <span className="ml-1 rounded-md bg-[#FFE7DF] px-2 py-0.5 font-bold text-[#9F2D18]">{Math.round(((Number(originalPrice) - Number(price)) / Number(originalPrice)) * 100)}% off</span></p>}
                   </div>
+                  <div className="mt-4">
+                    <Field label="Available stock quantity · optional" value={stockQuantity} onChange={setStockQuantity} placeholder="Leave blank to disable stock tracking" inputMode="numeric" disabled={editingDisabled || saving || deleting} />
+                    <p className="mt-1 text-[11px] text-[#A3988D]">Use 0 when the product is out of stock. Leave blank when inventory is not tracked.</p>
+                  </div>
                 </section>
 
                 <section className="rounded-[24px] border border-[#E7DDD2] bg-white p-4 shadow-sm sm:p-6">
                   <div className="flex items-start gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#F1EAFE] text-[#6F45B8]"><ShieldCheck className="h-5 w-5" /></div><div><h2 className="text-base font-black">04 · Availability & discovery</h2><p className="mt-1 text-xs leading-5 text-[#8B8178]">Keep availability current and add phrases people may search for.</p></div></div>
                   <div className="mt-5 grid gap-4 sm:grid-cols-2"><div><label htmlFor="product-availability" className="text-xs font-bold text-[#5E554E]">Availability</label><select id="product-availability" value={availability} onChange={(event) => { if (isAvailability(event.target.value)) setAvailability(event.target.value); }} disabled={editingDisabled || saving || deleting} className="mt-2 h-12 w-full rounded-xl border border-[#E6DDD4] bg-[#FFFCF8] px-3 text-sm outline-none focus:border-[#FF8F73] disabled:bg-[#F5F1EC]"><option value="AVAILABLE">Available now</option><option value="ASK_SELLER">Ask seller</option><option value="UNAVAILABLE">Currently unavailable</option></select></div><div><label htmlFor="product-keywords" className="text-xs font-bold text-[#5E554E]">Search keywords</label><input id="product-keywords" value={keywords} onChange={(event) => setKeywords(event.target.value)} disabled={editingDisabled || saving || deleting} placeholder="sneakers, shoes, footwear" className="mt-2 h-12 w-full min-w-0 rounded-xl border border-[#E6DDD4] bg-[#FFFCF8] px-3 text-sm outline-none placeholder:text-[#B6AAA0] focus:border-[#FF8F73] disabled:bg-[#F5F1EC]" /></div></div><p className="mt-2 text-[11px] text-[#A3988D]">Separate keywords with commas. Only use terms that accurately describe the product.</p>
+                </section>
+
+                <ItemSpecificsEditor
+                  condition={condition}
+                  rows={specifics}
+                  suggestions={suggestedSpecifics(selectedCategory?.name ?? null)}
+                  disabled={editingDisabled || saving || deleting}
+                  onConditionChange={setCondition}
+                  onRowsChange={setSpecifics}
+                />
+
+                <section className="rounded-[24px] border border-[#E7DDD2] bg-white p-4 shadow-sm sm:p-6">
+                  <div className="flex items-start gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#FFF0E8] text-[#A43C24]"><Package className="h-5 w-5" /></div><div><h2 className="text-base font-black">05 · Package & delivery</h2><p className="mt-1 text-xs leading-5 text-[#8B8178]">Measurements are for the packaged item. Weight is in kilograms and dimensions are in centimetres.</p></div></div>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <Field label="Package weight (kg)" value={shippingWeightKg} onChange={setShippingWeightKg} placeholder="e.g. 1.2" inputMode="decimal" disabled={editingDisabled || saving || deleting} />
+                    <Field label="Package length (cm)" value={shippingLengthCm} onChange={setShippingLengthCm} placeholder="e.g. 30" inputMode="decimal" disabled={editingDisabled || saving || deleting} />
+                    <Field label="Package width (cm)" value={shippingWidthCm} onChange={setShippingWidthCm} placeholder="e.g. 20" inputMode="decimal" disabled={editingDisabled || saving || deleting} />
+                    <Field label="Package height (cm)" value={shippingHeightCm} onChange={setShippingHeightCm} placeholder="e.g. 10" inputMode="decimal" disabled={editingDisabled || saving || deleting} />
+                  </div>
+                  <p className="mt-3 text-[11px] leading-5 text-[#A3988D]">Enter all four measurements or clear all four. A fixed-price product marked Available needs complete package measurements.</p>
                 </section>
 
                 <div className="sticky bottom-2 z-20 rounded-2xl border border-[#E4DACE] bg-[#FFFCF8]/95 p-3 shadow-[0_8px_28px_rgba(32,45,55,0.12)] backdrop-blur-xl sm:bottom-4 sm:p-4">

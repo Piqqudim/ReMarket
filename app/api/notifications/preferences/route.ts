@@ -11,6 +11,12 @@ const CHANNELS = [
   "email",
 ] as const;
 
+// Requests and service bookings are retired ReMarket features. Keep their
+// enum values for historical rows, but do not advertise them as active settings.
+function isActiveNotificationType(type: NotificationType): boolean {
+  return !type.startsWith("REQUEST_") && !type.startsWith("SERVICE_");
+}
+
 type Channel = (typeof CHANNELS)[number];
 
 type PreferenceUpdates = Partial<
@@ -38,14 +44,15 @@ async function getAuthenticatedUser() {
 
   return prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { id: true },
+    select: { id: true, emailVerifiedAt: true },
   });
 }
 
 /*
  * GET /api/notifications/preferences
  *
- * Retrieves preferences for every notification type.
+ * Retrieves preferences for currently supported notification types.
+ * Retired Requests and Services types remain in the database enum for history.
  *
  * Missing preference records use application defaults:
  * inApp: true
@@ -77,7 +84,7 @@ export async function GET() {
       ])
     );
 
-    const preferences = Object.values(NotificationType).map(
+    const preferences = Object.values(NotificationType).filter(isActiveNotificationType).map(
       (notificationType) => {
         const saved = preferenceMap.get(notificationType);
 
@@ -112,12 +119,10 @@ export async function GET() {
  * Request body:
  *
  * {
- *   "notificationType": "SERVICE_BOOKING_CREATED",
+ *   "notificationType": "ORDER_STATUS_UPDATED",
  *   "inApp": true,
  *   "push": false,
- *   "email": true,
- *   "whatsapp": false,
- *   "sms": false
+ *   "email": true
  * }
  *
  * Only supplied channel values are updated.
@@ -165,9 +170,8 @@ export async function PATCH(request: NextRequest) {
         : "";
 
     if (
-      !Object.values(NotificationType).includes(
-        notificationType as NotificationType
-      )
+      !Object.values(NotificationType).includes(notificationType as NotificationType) ||
+      !isActiveNotificationType(notificationType as NotificationType)
     ) {
       return response(
         { error: "A valid notificationType is required." },
@@ -197,6 +201,9 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    if (updates.email === true && !user.emailVerifiedAt) {
+      return response({ error: "Verify your account email before enabling email notifications." }, 409);
+    }
     if (updates.email === true && (!process.env.RESEND_API_KEY?.trim() || !process.env.EMAIL_FROM?.trim())) {
       return response({ error: "Email notifications are not available until ReMarket's email provider is configured." }, 503);
     }

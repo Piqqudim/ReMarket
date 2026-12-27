@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { issueAccountSecurityToken } from "@/lib/account-security";
 import { checkPublicRateLimit } from "@/lib/rate-limit";
+import { readTextBodyLimited } from "@/lib/request-body";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,8 +23,13 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  const bodyResult = await readTextBodyLimited(request, 8 * 1024);
+  if (!bodyResult.ok) {
+    return NextResponse.json({ message: genericMessage }, { status: 200, headers: noStore });
+  }
+
   let body: unknown;
-  try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400, headers: noStore }); }
+  try { body = JSON.parse(bodyResult.text); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400, headers: noStore }); }
   if (!isRecord(body) || typeof body.email !== "string") {
     return NextResponse.json({ message: genericMessage }, { status: 200, headers: noStore });
   }

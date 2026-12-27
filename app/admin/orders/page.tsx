@@ -47,6 +47,19 @@ type Payment = {
   paidAt: string | null; createdAt: string; updatedAt: string;
   providerTransactionId?: string | null; providerVerified?: boolean;
   requiresManualReview?: boolean; manualReviewReason?: string | null;
+  availableRefundAmount?: number;
+  parentRefundableAmount?: number;
+  reservedParentRefundAmount?: number;
+  hasOpenRefund?: boolean;
+  hasSellerOrderRefunds?: boolean;
+  hasParentScopeConflict?: boolean;
+  refunds?: RefundRecord[];
+};
+type RefundRecord = {
+  id: string; amount: number; currency: string; reason: string; customerNote: string | null;
+  sellerOrderId?: string | null; sellerOrder?: { sellerOrderCode: string } | null;
+  providerRefundReference: string; providerStatus: string | null; status: "PENDING" | "PROCESSING" | "NEEDS_ATTENTION" | "FAILED" | "PROCESSED";
+  failureReason: string | null; requestedAt: string; processedAt: string | null; failedAt: string | null;
 };
 type SellerOrderOperations = {
   id: string; sellerOrderCode: string; status: string;
@@ -106,6 +119,10 @@ const ADMIN_NAV: { label: string; href: string; icon: LucideIcon }[] = [
   { label: "Deletion requests", href: "/admin/business-deletion-requests", icon: FileText },
   { label: "Announcements", href: "/admin/announcements", icon: Activity },
 ];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function formatCurrency(value: number, currency = "NGN") {
   return new Intl.NumberFormat("en-NG", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
@@ -174,6 +191,280 @@ function StatusPill({ value, payment = false }: { value: string; payment?: boole
 }
 function SummaryCard({ label, value, icon: Icon, accent = false }: { label: string; value: number; icon: LucideIcon; accent?: boolean }) {
   return <div className="rounded-2xl border border-[#E8DED3] bg-white p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><div className="min-w-0"><p className="text-xs font-medium text-[#766C63] sm:text-sm">{label}</p><p className="mt-2 text-2xl font-semibold tracking-tight text-[#2E241F] sm:text-3xl">{value.toLocaleString("en-NG")}</p></div><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${accent ? "bg-[#FFF0E8] text-[#9F2D18]" : "bg-[#F7F1EB] text-[#6F675F]"}`}><Icon className="h-5 w-5" /></div></div></div>;
+}
+
+function RefundPanel({ orderId, payment, onUpdated }: { orderId: string; payment: Payment; onUpdated: () => void }) {
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAmount(payment.availableRefundAmount && payment.availableRefundAmount > 0 ? String(payment.availableRefundAmount) : "");
+  }, [payment.id, payment.availableRefundAmount]);
+
+  async function submitRefund(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    const numericAmount = Number(amount);
+    if (!Number.isSafeInteger(numericAmount) || numericAmount < 1 || numericAmount > (payment.availableRefundAmount ?? 0)) {
+      setError("Enter a whole NGN amount within the remaining refundable balance.");
+      return;
+    }
+    if (reason.trim().length < 10 || reason.trim().length > 500) {
+      setError("Provide a reason between 10 and 500 characters.");
+      return;
+    }
+    if (!confirmed) {
+      setError("Confirm that you intend to submit this refund to Paystack.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const generatedKey = typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? `rmkt_admin_${crypto.randomUUID().replaceAll("-", "")}`
+        : `rmkt_admin_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/refunds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ paymentId: payment.id, amount: numericAmount, reason: reason.trim(), idempotencyKey: generatedKey }),
+      });
+      const result: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = isRecord(result) && typeof result.error === "string" ? result.error : "Unable to submit the refund request.";
+        throw new Error(message);
+      }
+      const reconciliationRequired = isRecord(result) && result.reconciliationRequired === true;
+      setNotice(reconciliationRequired
+        ? "The request is safely recorded, but Paystack's response needs reconciliation. Do not submit another refund."
+        : "Refund request submitted. The payment will only be marked refunded after Paystack confirms processing.");
+      setReason("");
+      setConfirmed(false);
+      onUpdated();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Unable to submit the refund request.");
+      onUpdated();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function reconcileRefund(refundId: string) {
+    setError("");
+    setNotice("");
+    setReconcilingId(refundId);
+    try {
+      const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/refunds/${encodeURIComponent(refundId)}/reconcile`, {
+        method: "POST", cache: "no-store",
+      });
+      const result: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = isRecord(result) && typeof result.error === "string" ? result.error : "Unable to reconcile this refund.";
+        throw new Error(message);
+      }
+      setNotice(isRecord(result) && result.reconciled === false
+        ? "Paystack has not returned a matching refund record yet. No second refund was submitted."
+        : "Refund status refreshed from Paystack.");
+      onUpdated();
+    } catch (reconcileError) {
+      setError(reconcileError instanceof Error ? reconcileError.message : "Unable to reconcile this refund.");
+    } finally {
+      setReconcilingId(null);
+    }
+  }
+
+  if (!payment.providerVerified || payment.provider !== "PAYSTACK") return null;
+  const available = payment.availableRefundAmount ?? 0;
+  const refunds = payment.refunds ?? [];
+  return (
+    <div className="mt-4 border-t border-[#F0E9E2] pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><p className="text-xs font-semibold text-[#2E241F]">Refund management</p><p className="mt-1 text-[11px] text-[#766C63]">Parent-scope refund available: <strong>{formatCurrency(available, payment.currency)}</strong></p></div>
+        {payment.hasOpenRefund && <span className="rounded-full bg-[#FFF0D9] px-2.5 py-1 text-[10px] font-semibold text-[#9F5A18]">Refund in progress</span>}
+      </div>
+      {refunds.length > 0 && <div className="mt-3 space-y-2">{refunds.map((refund) => (
+        <div key={refund.id} className="rounded-lg bg-[#F7F1EB] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-semibold text-[#2E241F]">{formatCurrency(refund.amount, refund.currency)}</span><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${refund.status === "PROCESSED" ? "bg-[#E7F7EF] text-[#287A4B]" : refund.status === "FAILED" ? "bg-[#FCE8E6] text-[#B42318]" : refund.status === "NEEDS_ATTENTION" ? "bg-[#FFF0D9] text-[#9F5A18]" : "bg-[#EAF1FF] text-[#315DA8]"}`}>{readableStatus(refund.status)}</span></div>
+          {refund.sellerOrder?.sellerOrderCode && <p className="mt-1 text-[10px] font-medium text-[#9F2D18]">Seller order: {refund.sellerOrder.sellerOrderCode}</p>}
+          <p className="mt-1 break-all text-[10px] text-[#766C63]">Reference: {refund.providerRefundReference}</p>
+          <p className="mt-1 text-[10px] text-[#8B8178]">Requested: {formatDate(refund.requestedAt)}{refund.processedAt ? ` · Processed: ${formatDate(refund.processedAt)}` : ""}</p>
+          {refund.failureReason && <p className="mt-2 rounded-md bg-white p-2 text-[11px] leading-5 text-[#9F2D18]">{refund.failureReason}</p>}
+          {refund.status === "NEEDS_ATTENTION" && <p className="mt-2 text-[10px] leading-5 text-[#8B6A3F]">Paystack requires additional customer bank details before processing can continue. This screen does not collect or store bank details.</p>}
+          {refund.status !== "PROCESSED" && refund.status !== "FAILED" && <button type="button" onClick={() => void reconcileRefund(refund.id)} disabled={reconcilingId !== null} className="mt-2 inline-flex h-8 items-center justify-center rounded-md border border-[#E8DED3] bg-white px-3 text-[10px] font-semibold text-[#6F675F] hover:bg-[#FFF0E8] disabled:opacity-50">{reconcilingId === refund.id ? "Checking Paystack…" : "Refresh from Paystack"}</button>}
+        </div>
+      ))}</div>}
+      {payment.hasParentScopeConflict && <p className="mt-3 rounded-lg bg-[#FFF0D9] p-3 text-[11px] leading-5 text-[#8B6A3F]">The payment and seller product allocations do not reconcile, or a parent-order refund exceeds the unallocated amount after seller refunds began. Further refunds are blocked for manual reconciliation.</p>}
+      {!payment.hasParentScopeConflict && payment.hasSellerOrderRefunds && <p className="mt-3 rounded-lg bg-[#FFF0D9] p-3 text-[11px] leading-5 text-[#8B6A3F]">Seller-order refunds have started. Parent-order refunds are limited to the unallocated parent amount ({formatCurrency(payment.parentRefundableAmount ?? 0, payment.currency)} total; {formatCurrency(payment.reservedParentRefundAmount ?? 0, payment.currency)} already reserved), normally the shared delivery amount.</p>}
+      {payment.hasParentScopeConflict ? <p className="mt-3 text-[11px] text-[#8B8178]">No new parent-order refund can be submitted until the allocation is reconciled.</p> : payment.hasOpenRefund ? <p className="mt-3 text-[11px] leading-5 text-[#8B6A3F]">An outstanding refund must be reconciled before another refund can be requested.</p> : available > 0 ? (
+        <form onSubmit={submitRefund} className="mt-3 space-y-3 rounded-xl border border-[#E8DED3] bg-[#FFFCF9] p-3">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,150px)_1fr]">
+            <label className="text-[11px] font-semibold text-[#4B4038]">Refund amount (NGN)<input type="number" min={1} max={available} step={1} required value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#E8DED3] bg-white px-3 text-sm font-medium outline-none focus:border-[#FF5A36]" /></label>
+            <label className="text-[11px] font-semibold text-[#4B4038]">Reason<textarea required minLength={10} maxLength={500} rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain why this refund is being issued…" className="mt-1 w-full rounded-lg border border-[#E8DED3] bg-white p-3 text-xs leading-5 outline-none focus:border-[#FF5A36]" /></label>
+          </div>
+          <label className="flex items-start gap-2 text-[11px] leading-5 text-[#6F675F]"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-0.5" />I confirm this amount and reason, and understand the refund will be sent to Paystack for processing.</label>
+          {error && <p role="alert" className="rounded-lg bg-[#FFF4F2] p-2 text-[11px] text-[#B42318]">{error}</p>}
+          {notice && <p role="status" className="rounded-lg bg-[#E7F7EF] p-2 text-[11px] leading-5 text-[#287A4B]">{notice}</p>}
+          <button type="submit" disabled={submitting || !confirmed || available <= 0} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#FF5A36] px-4 text-xs font-semibold text-white transition hover:bg-[#E94B2B] disabled:cursor-not-allowed disabled:opacity-50">{submitting ? "Submitting…" : "Submit refund to Paystack"}</button>
+        </form>
+      ) : <p className="mt-3 text-[11px] text-[#8B8178]">There is no remaining refundable balance for this payment.</p>}
+      <p className="mt-2 text-[10px] leading-5 text-[#8B8178]">Parent-order refunds use the unallocated parent-payment portion once seller-order refunds begin. Seller product allocations remain reserved for their respective seller orders. A Paystack-accepted request is not a completed refund; ReMarket updates payment status only after Paystack confirms processing.</p>
+    </div>
+  );
+}
+
+type SellerOrderRefundRecord = {
+  id: string; amount: number; currency: string; reason: string; status: RefundRecord["status"];
+  providerRefundReference: string; failureReason: string | null; requestedAt: string; processedAt: string | null;
+};
+type SellerOrderRefundSummary = {
+  success: boolean;
+  paymentId: string | null;
+  currency: string;
+  sellerOrderRefundableAmount: number;
+  reservedSellerOrderRefundAmount: number;
+  processedSellerOrderRefundAmount: number;
+  availableSellerOrderRefundAmount: number;
+  hasOpenRefund: boolean;
+  parentRefundableAmount: number;
+  reservedParentRefundAmount: number;
+  hasParentScopeConflict: boolean;
+  hasSellerScopeConflict: boolean;
+  parentAllocationValid: boolean;
+  providerVerified: boolean;
+  hasOpenDispute: boolean;
+  disputeRefundEligible: boolean;
+  preDispatchRefundEligible: boolean;
+  canInitiate: boolean;
+  deliveryFeeExcluded: boolean;
+  refunds: SellerOrderRefundRecord[];
+};
+
+function SellerOrderRefundPanel({ orderId, sellerOrderId, onUpdated }: { orderId: string; sellerOrderId: string; onUpdated: () => void }) {
+  const [summary, setSummary] = useState<SellerOrderRefundSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/seller-orders/${encodeURIComponent(sellerOrderId)}/refunds`, { cache: "no-store", signal: controller.signal });
+        const payload: unknown = await response.json().catch(() => null);
+        if (!response.ok || !isRecord(payload)) throw new Error(isRecord(payload) && typeof payload.error === "string" ? payload.error : "Unable to load seller-order refund data.");
+        const next = payload as unknown as SellerOrderRefundSummary;
+        setSummary(next);
+        setAmount(next.availableSellerOrderRefundAmount > 0 ? String(next.availableSellerOrderRefundAmount) : "");
+      } catch (loadError) {
+        if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Unable to load seller-order refund data.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [orderId, sellerOrderId, reloadKey]);
+
+  async function submitRefund(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!summary?.paymentId) return;
+    const numericAmount = Number(amount);
+    if (!Number.isSafeInteger(numericAmount) || numericAmount < 1 || numericAmount > summary.availableSellerOrderRefundAmount) {
+      setError("Enter a whole NGN amount within this seller order's remaining refundable allocation.");
+      return;
+    }
+    if (reason.trim().length < 10 || reason.trim().length > 500 || !confirmed) {
+      setError("Provide a reason of 10–500 characters and confirm the refund.");
+      return;
+    }
+    setSubmitting(true); setError(""); setNotice("");
+    try {
+      const generatedKey = typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? `rmkt_seller_${crypto.randomUUID().replaceAll("-", "")}`
+        : `rmkt_seller_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/seller-orders/${encodeURIComponent(sellerOrderId)}/refunds`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+        body: JSON.stringify({ paymentId: summary.paymentId, amount: numericAmount, reason: reason.trim(), idempotencyKey: generatedKey }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(isRecord(payload) && typeof payload.error === "string" ? payload.error : "Unable to submit this seller-order refund.");
+      setNotice(isRecord(payload) && payload.reconciliationRequired === true
+        ? "The request is saved, but Paystack's status is uncertain. Reconcile it before another refund."
+        : "Seller-order refund submitted. ReMarket will wait for Paystack to confirm processing.");
+      setReason(""); setConfirmed(false); setReloadKey((key) => key + 1); onUpdated();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Unable to submit this seller-order refund.");
+    } finally { setSubmitting(false); }
+  }
+
+  async function reconcileRefund(refundId: string) {
+    setReconcilingId(refundId); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/refunds/${encodeURIComponent(refundId)}/reconcile`, { method: "POST", cache: "no-store" });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(isRecord(payload) && typeof payload.error === "string" ? payload.error : "Unable to reconcile this refund.");
+      setNotice(isRecord(payload) && payload.reconciled === false ? "Paystack has not confirmed this refund yet; no second refund was submitted." : "Seller-order refund status refreshed from Paystack.");
+      setReloadKey((key) => key + 1); onUpdated();
+    } catch (reconcileError) {
+      setError(reconcileError instanceof Error ? reconcileError.message : "Unable to reconcile this refund.");
+    } finally { setReconcilingId(null); }
+  }
+
+  return (
+    <section className="mt-4 rounded-xl border border-[#E8DED3] bg-[#FFFCF8] p-3 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><p className="text-xs font-semibold text-[#2E241F]">Seller-order refund</p><p className="mt-1 text-[11px] text-[#766C63]">Product allocation: <strong>{formatCurrency(summary?.sellerOrderRefundableAmount ?? 0, summary?.currency ?? "NGN")}</strong></p></div>
+        {summary?.disputeRefundEligible && <span className="rounded-full bg-[#EAF1FF] px-2.5 py-1 text-[10px] font-semibold text-[#315DA8]">Dispute-linked refund</span>}
+        {summary?.hasOpenRefund && <span className="rounded-full bg-[#FFF0D9] px-2.5 py-1 text-[10px] font-semibold text-[#9F5A18]">Refund in progress</span>}
+      </div>
+      {loading ? <div className="mt-3 h-12 animate-pulse rounded-lg bg-[#F7F1EB]" /> : summary ? <>
+        <div className="mt-3 grid gap-2 text-[11px] sm:grid-cols-3">
+          <p className="rounded-lg bg-white p-2">Processed: <strong>{formatCurrency(summary.processedSellerOrderRefundAmount, summary.currency)}</strong></p>
+          <p className="rounded-lg bg-white p-2">Reserved: <strong>{formatCurrency(summary.reservedSellerOrderRefundAmount, summary.currency)}</strong></p>
+          <p className="rounded-lg bg-white p-2">Available: <strong>{formatCurrency(summary.availableSellerOrderRefundAmount, summary.currency)}</strong></p>
+        </div>
+        {summary.refunds.length > 0 && <div className="mt-3 space-y-2">{summary.refunds.map((refund) => <div key={refund.id} className="rounded-lg bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs text-[#2E241F]">{formatCurrency(refund.amount, refund.currency)}</strong><StatusPill value={refund.status} payment /></div>
+          <p className="mt-1 break-all text-[10px] text-[#766C63]">{refund.providerRefundReference} · {formatDate(refund.requestedAt)}</p>
+          {refund.failureReason && <p className="mt-2 text-[10px] leading-5 text-[#B42318]">{refund.failureReason}</p>}
+          {refund.status !== "PROCESSED" && refund.status !== "FAILED" && <button type="button" onClick={() => void reconcileRefund(refund.id)} disabled={reconcilingId !== null} className="mt-2 rounded-md border border-[#E8DED3] bg-white px-3 py-2 text-[10px] font-semibold text-[#6F675F] disabled:opacity-50">{reconcilingId === refund.id ? "Checking…" : "Refresh from Paystack"}</button>}
+        </div>)}</div>}
+        <div className="mt-2 grid gap-2 text-[11px] sm:grid-cols-2">
+          <p className="rounded-lg bg-white p-2">Parent-level unallocated amount: <strong>{formatCurrency(summary.parentRefundableAmount, summary.currency)}</strong></p>
+          <p className="rounded-lg bg-white p-2">Parent-level refund reserved: <strong>{formatCurrency(summary.reservedParentRefundAmount, summary.currency)}</strong></p>
+        </div>
+        {summary.hasParentScopeConflict ? <p className="mt-3 rounded-lg bg-[#FFF0D9] p-3 text-[11px] leading-5 text-[#8B6A3F]">The payment and seller product allocations do not reconcile, or existing parent-order refunds exceed the unallocated amount. Further seller-order refunds are blocked for manual reconciliation.</p>
+          : summary.hasSellerScopeConflict ? <p className="mt-3 rounded-lg bg-[#FFF0D9] p-3 text-[11px] leading-5 text-[#8B6A3F]">Existing seller-order refund records exceed the seller's product allocation or the original payment balance. Further refunds are blocked for manual reconciliation.</p>
+          : summary.hasOpenRefund ? <p className="mt-3 text-[11px] leading-5 text-[#8B6A3F]">Another refund on this payment must be reconciled before a new seller-order refund can be submitted.</p>
+          : summary.canInitiate ? <form onSubmit={submitRefund} className="mt-3 space-y-3 border-t border-[#F0E9E2] pt-3">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,150px)_1fr]">
+              <label className="text-[11px] font-semibold text-[#4B4038]">Refund amount (NGN)<input type="number" min={1} max={summary.availableSellerOrderRefundAmount} step={1} required value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#E8DED3] bg-white px-3 text-sm outline-none focus:border-[#FF5A36]" /></label>
+              <label className="text-[11px] font-semibold text-[#4B4038]">Reason<textarea required minLength={10} maxLength={500} rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain why this seller order is being refunded…" className="mt-1 w-full rounded-lg border border-[#E8DED3] bg-white p-3 text-xs leading-5 outline-none focus:border-[#FF5A36]" /></label>
+            </div>
+            <label className="flex items-start gap-2 text-[11px] leading-5 text-[#6F675F]"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-0.5" />I confirm this refund applies only to this seller order's product allocation. Delivery fee is excluded from this seller allocation and can be reviewed separately through the parent-order refund panel, subject to the remaining unallocated amount.</label>
+            <button type="submit" disabled={submitting || !confirmed || summary.availableSellerOrderRefundAmount <= 0} className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[#FF5A36] px-4 text-xs font-semibold text-white disabled:opacity-50">{submitting ? "Submitting…" : "Submit seller-order refund"}</button>
+          </form> : <p className="mt-3 text-[11px] leading-5 text-[#8B8178]">A seller-order refund requires a verified Paystack payment. It is available before courier shipment, or after dispatch/delivery only while this seller order has an open buyer dispute.</p>}
+        {summary.disputeRefundEligible && <p className="mt-2 rounded-lg bg-[#EAF1FF] p-2 text-[10px] leading-5 text-[#315DA8]">This refund is enabled because an open buyer dispute exists for this dispatched/delivered seller order. It is limited to the seller's product allocation; delivery fees are excluded.</p>}
+        <p className="mt-3 text-[10px] leading-5 text-[#8B8178]">Delivery fees are charged at parent-order level and are not assigned to individual sellers. A full seller-order item refund enables the Seller to reject that seller order after Paystack confirms processing. Admin can separately refund the parent-level unallocated amount when appropriate.</p>
+      </> : null}
+      {error && <p role="alert" className="mt-3 rounded-lg bg-[#FFF4F2] p-2 text-[11px] text-[#B42318]">{error}</p>}
+      {notice && <p role="status" className="mt-3 rounded-lg bg-[#E7F7EF] p-2 text-[11px] leading-5 text-[#287A4B]">{notice}</p>}
+    </section>
+  );
 }
 
 function OrderDetails({ order, onClose, onCancelled }: { order: AdminOrder; onClose: () => void; onCancelled: (orderCode: string) => void }) {
@@ -323,6 +614,7 @@ function OrderDetails({ order, onClose, onCancelled }: { order: AdminOrder; onCl
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="break-all text-xs font-semibold text-[#9F2D18]">{sellerOrder.sellerOrderCode}</p><h4 className="mt-1 text-sm font-semibold text-[#2E241F]">{sellerOrder.business.name}</h4><p className="mt-1 text-xs text-[#766C63]">Seller: {sellerOrder.seller.name || sellerOrder.seller.email || "Seller account"}</p>{sellerOrder.business.location?.area && <p className="mt-1 text-xs text-[#8B8178]">Pickup business area: {sellerOrder.business.location.area}</p>}</div><div className="flex shrink-0 flex-wrap items-center gap-2"><StatusPill value={sellerOrder.status} /><span className="text-sm font-semibold text-[#2E241F]">{formatCurrency(sellerOrder.subtotal, order.currency)}</span></div></div>
               {sellerOrder.sellerNote && <p className="mt-3 rounded-lg bg-[#F7F1EB] p-3 text-xs leading-5 text-[#6F675F]">Seller note: {sellerOrder.sellerNote}</p>}
               <div className="mt-4 divide-y divide-[#F0E9E2] border-t border-[#F0E9E2]">{sellerOrder.items.map((item) => <div key={item.id} className="flex items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="text-sm font-medium text-[#2E241F]">{item.productName}</p><p className="mt-1 text-xs text-[#8B8178]">{item.quantity} × {formatCurrency(item.unitPrice, order.currency)}</p><p className="mt-1 text-[10px] text-[#A0968E]">{item.inventoryReserved ? "Stock was reserved" : "Stock tracking was not enabled"}</p></div><p className="shrink-0 text-sm font-semibold text-[#2E241F]">{formatCurrency(item.lineTotal, order.currency)}</p></div>)}</div>
+              <SellerOrderRefundPanel orderId={order.id} sellerOrderId={sellerOrder.id} onUpdated={() => setOperationsReloadKey((key) => key + 1)} />
               <div className="mt-4 rounded-xl border border-[#F0E9E2] bg-[#FFFCF8] p-3 sm:p-4">
                 <div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><Truck className="h-4 w-4 text-[#9F2D18]" /><h5 className="text-xs font-semibold text-[#2E241F]">Shipbubble delivery</h5></div><span className="text-[10px] text-[#8B8178]">{sellerOrder.shipments.length} {sellerOrder.shipments.length === 1 ? "shipment" : "shipments"}</span></div>
                 {operationsLoading ? <div className="h-16 animate-pulse rounded-lg bg-[#F7F1EB]" /> : operationsError ? <p className="rounded-lg bg-[#FFF4F2] p-3 text-xs text-[#B42318]">Shipment details are unavailable until the operations request succeeds.</p> : sellerOrder.shipments.length === 0 ? <div className="rounded-lg bg-white p-3"><p className="text-xs font-medium text-[#4B4038]">No shipment has been booked for this seller order.</p><p className="mt-1 text-[11px] leading-5 text-[#8B8178]">Seller fulfilment status: {readableStatus(sellerOrder.status)}. A shipment record appears here after a courier booking is created.</p></div> : <div className="space-y-3">{sellerOrder.shipments.map((shipment) => {
@@ -349,6 +641,7 @@ function OrderDetails({ order, onClose, onCancelled }: { order: AdminOrder; onCl
               <div className="mt-3 grid gap-2 text-xs text-[#766C63] sm:grid-cols-2"><p>Provider: <span className="font-semibold text-[#4B4038]">{payment.provider || "Not assigned"}</span></p><p>Method: <span className="font-semibold text-[#4B4038]">{payment.method ? readableStatus(payment.method) : "Not selected"}</span></p><p className="break-all">Payment reference: <span className="font-semibold text-[#4B4038]">{payment.providerReference || "Not available"}</span></p><p className="break-all">Provider transaction ID: <span className="font-semibold text-[#4B4038]">{payment.providerTransactionId || "Not available"}</span></p><p>Created: {formatDate(payment.createdAt)}</p><p>Provider paid at: {formatDate(payment.paidAt)}</p></div>
               {payment.requiresManualReview && <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#F2D49F] bg-[#FFF8E8] p-3"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#9F5A18]" /><div><p className="text-xs font-semibold text-[#875313]">Order requires manual review</p><p className="mt-1 text-xs leading-5 text-[#8B6A3F]">{payment.manualReviewReason || "Paystack reported a successful payment, but the payment confirmation workflow flagged this order for review before fulfilment."}</p></div></div>}
               {payment.failureReason && <p className="mt-3 rounded-lg bg-[#FFF4F2] p-2 text-xs text-[#B42318]">{payment.failureReason}</p>}
+              <RefundPanel orderId={order.id} payment={payment} onUpdated={() => setOperationsReloadKey((key) => key + 1)} />
             </div>)}</div>}
           </section>
 
@@ -399,7 +692,16 @@ export default function AdminOrdersPage() {
   const [error, setError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [requestedOrderOpened, setRequestedOrderOpened] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const requestedQuery = new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
+    if (requestedQuery) {
+      setQueryInput(requestedQuery);
+      setQuery(requestedQuery);
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { setPage(1); setQuery(queryInput.trim()); }, 350);
@@ -442,6 +744,18 @@ export default function AdminOrdersPage() {
   }, [loadOrders, reloadKey]);
 
   const selectedOrder = useMemo(() => orders.find((order) => order.id === selectedOrderId) ?? null, [orders, selectedOrderId]);
+
+  useEffect(() => {
+    if (requestedOrderOpened || typeof window === "undefined") return;
+    const requestedQuery = new URLSearchParams(window.location.search).get("q")?.trim().toLowerCase() ?? "";
+    if (!requestedQuery || loading) return;
+    const match = orders.find((order) => order.sellerOrders.some((sellerOrder) => sellerOrder.sellerOrderCode.toLowerCase().includes(requestedQuery)));
+    if (match) {
+      setSelectedOrderId(match.id);
+      setRequestedOrderOpened(true);
+    }
+  }, [orders, loading, requestedOrderOpened]);
+
   const totalCompleted = statusCounts.find((row) => row.status === "COMPLETED")?.count ?? 0;
   const totalPlaced = statusCounts.find((row) => row.status === "PLACED")?.count ?? 0;
   const pendingPayments = paymentStatusCounts.filter((row) => row.status === "PENDING" || row.status === "INITIATED").reduce((sum, row) => sum + row.count, 0);
@@ -484,7 +798,7 @@ export default function AdminOrdersPage() {
           </>}
         </section>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl border border-[#E8DED3] bg-white p-4"><div className="flex items-center gap-2"><Truck className="h-4 w-4 text-[#9F2D18]" /><p className="text-sm font-semibold text-[#2E241F]">Shipbubble fulfilment</p></div><p className="mt-1 text-xs leading-5 text-[#8B8178]">Shipment booking results, courier details, tracking links, delivery failures and webhook tracking events appear inside each order's details.</p></div><div className="rounded-2xl border border-[#E8DED3] bg-white p-4"><div className="flex items-center gap-2"><CreditCard className="h-4 w-4 text-[#9F2D18]" /><p className="text-sm font-semibold text-[#2E241F]">Paystack payments</p></div><p className="mt-1 text-xs leading-5 text-[#8B8178]">Provider verification is read from server-confirmed transaction records. This page does not manually mark payments successful or issue refunds.</p></div></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl border border-[#E8DED3] bg-white p-4"><div className="flex items-center gap-2"><Truck className="h-4 w-4 text-[#9F2D18]" /><p className="text-sm font-semibold text-[#2E241F]">Shipbubble fulfilment</p></div><p className="mt-1 text-xs leading-5 text-[#8B8178]">Shipment booking results, courier details, tracking links, delivery failures and webhook tracking events appear inside each order's details.</p></div><div className="rounded-2xl border border-[#E8DED3] bg-white p-4"><div className="flex items-center gap-2"><CreditCard className="h-4 w-4 text-[#9F2D18]" /><p className="text-sm font-semibold text-[#2E241F]">Paystack payments and refunds</p></div><p className="mt-1 text-xs leading-5 text-[#8B8178]">Provider verification is read from server-confirmed transaction records. Refund requests are sent to Paystack and remain pending until provider confirmation is received.</p></div></div>
       </div></main>
     </div>
 

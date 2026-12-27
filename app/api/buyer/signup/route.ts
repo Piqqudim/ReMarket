@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { checkPublicRateLimit } from "@/lib/rate-limit";
+import { readTextBodyLimited } from "@/lib/request-body";
 
 import { prisma } from "@/lib/prisma";
 import { getPasswordPolicyError } from "@/lib/password-policy";
@@ -51,27 +53,15 @@ function isPrismaUniqueConstraintError(
   );
 }
 
-function isRequestTooLarge(request: Request): boolean {
-  const contentLength =
-    request.headers.get("content-length");
-
-  if (contentLength === null) {
-    return false;
+export async function POST(request: NextRequest) {
+  const rateLimit = checkPublicRateLimit(request, "signup");
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many sign-up attempts. Please try again later." },
+      { status: 429, headers: { ...Object.fromEntries(rateLimit.headers.entries()), ...jsonHeaders(), "Retry-After": String(rateLimit.retryAfterSeconds) } },
+    );
   }
 
-  const parsedLength = Number(contentLength);
-
-  if (
-    !Number.isSafeInteger(parsedLength) ||
-    parsedLength < 0
-  ) {
-    return true;
-  }
-
-  return parsedLength > MAX_REQUEST_BODY_SIZE;
-}
-
-export async function POST(request: Request) {
   try {
     /*
      * -----------------------------------------
@@ -79,15 +69,11 @@ export async function POST(request: Request) {
      * -----------------------------------------
      */
 
-    if (isRequestTooLarge(request)) {
+    const bodyResult = await readTextBodyLimited(request, MAX_REQUEST_BODY_SIZE);
+    if (!bodyResult.ok) {
       return NextResponse.json(
-        {
-          error: "Request body is too large.",
-        },
-        {
-          status: 413,
-          headers: jsonHeaders(),
-        }
+        { error: bodyResult.reason === "too_large" ? "Request body is too large." : "Invalid request body." },
+        { status: bodyResult.reason === "too_large" ? 413 : 400, headers: jsonHeaders() },
       );
     }
 
@@ -98,18 +84,12 @@ export async function POST(request: Request) {
      */
 
     let body: unknown;
-
     try {
-      body = await request.json();
+      body = JSON.parse(bodyResult.text);
     } catch {
       return NextResponse.json(
-        {
-          error: "Invalid JSON body.",
-        },
-        {
-          status: 400,
-          headers: jsonHeaders(),
-        }
+        { error: "Invalid JSON body." },
+        { status: 400, headers: jsonHeaders() },
       );
     }
 

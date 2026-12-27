@@ -304,6 +304,62 @@ export async function verifyPaystackTransfer(reference: string) {
   );
 }
 
+
+export type PaystackRefund = {
+  id?: number | string;
+  reference?: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
+  refunded_at?: string | null;
+  transaction?: { id?: number | string; reference?: string } | number | string;
+};
+
+/**
+ * Initiates a Paystack refund. The supplied amount is in the smallest unit
+ * (kobo for NGN), and the caller must persist its unique reference before
+ * making this request so uncertain network outcomes can be reconciled.
+ */
+export async function createPaystackRefund(input: {
+  transactionReference: string;
+  amountKobo: number;
+  reference: string;
+  currency?: string;
+  customerNote: string;
+  merchantNote: string;
+}) {
+  if (!input.transactionReference || input.transactionReference.length > 120) {
+    throw new PaystackError("A valid original Paystack transaction reference is required.", 400);
+  }
+  if (!Number.isSafeInteger(input.amountKobo) || input.amountKobo <= 0) {
+    throw new PaystackError("Refund amount must be a positive integer in kobo.", 400);
+  }
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(input.reference)) {
+    throw new PaystackError("Refund reference must contain 8–64 letters, numbers, underscores or hyphens.", 400);
+  }
+  return paystackRequest<PaystackRefund>("/refund", {
+    method: "POST",
+    body: JSON.stringify({
+      transaction: input.transactionReference,
+      amount: input.amountKobo,
+      currency: input.currency ?? "NGN",
+      reference: input.reference,
+      customer_note: input.customerNote.slice(0, 100),
+      merchant_note: input.merchantNote.slice(0, 200),
+    }),
+  });
+}
+
+/** Fetches an existing refund after a duplicate-reference response or timeout. */
+export async function getPaystackRefundByReference(reference: string) {
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(reference)) {
+    throw new PaystackError("Invalid Paystack refund reference.", 400);
+  }
+  return paystackRequest<PaystackRefund[]>(`/refund?reference=${encodeURIComponent(reference)}`, {
+    method: "GET",
+  });
+}
+
 function safeHexEqual(expectedHex: string, receivedHex: string): boolean {
   if (!/^[a-f0-9]{128}$/i.test(receivedHex)) return false;
   const expected = Buffer.from(expectedHex, "hex");

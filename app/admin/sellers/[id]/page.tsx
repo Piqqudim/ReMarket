@@ -35,7 +35,9 @@ type SellerOrder = {
 type SellerBusiness = {
   id: string; name: string; ownerName: string | null; description: string | null;
   phone: string | null; imageUrl: string | null; availability: string;
-  status: string; verification: string; priceMin: number | null; priceMax: number | null;
+  status: string; verification: string; performanceLevel: string; performanceScore: number | null;
+  onTimeDispatchRate: number | null; cancellationRate: number | null; disputeRate: number | null;
+  completedOrders90d: number; performanceUpdatedAt: string | null; priceMin: number | null; priceMax: number | null;
   deletedAt: string | null; createdAt: string;
   location: { id: string; area: string; street: string | null; address: string | null; verification: string } | null;
   categories: { id: string; name: string }[];
@@ -97,6 +99,9 @@ function formatMoney(value: number, currency = "NGN"): string {
   if (!Number.isFinite(amount)) return "Amount unavailable";
   try { return new Intl.NumberFormat("en-NG", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount); }
   catch { return `${currency} ${amount.toLocaleString("en-NG")}`; }
+}
+function formatRate(value: number | null): string {
+  return value === null || !Number.isFinite(value) ? "Not enough data" : `${(value * 100).toFixed(1)}%`;
 }
 function displayStatus(value: string): string {
   return value.replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
@@ -333,6 +338,25 @@ export default function AdminSellerProfilePage() {
                   <Stat label="Seller orders" value={data.counts.sellerOrders} icon={ShoppingCart} note="Orders assigned to this seller" />
                   <Stat label="Completed orders" value={data.counts.completedSellerOrders} icon={BadgeCheck} note="Seller orders marked completed" />
                 </section>
+
+                {business && (
+                  <section className="mt-5 rounded-2xl border border-[#E8DED3] bg-white p-5 sm:p-6">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div><h2 className="text-lg font-semibold text-[#2E241F]">Seller performance · last 90 days</h2><p className="mt-1 text-xs leading-5 text-[#8B8178]">Existing scheduled performance metrics. Treat these as operational signals for review, not an automatic suspension decision.</p></div>
+                      <Badge value={business.performanceLevel} />
+                    </div>
+                    <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+                      {[
+                        { label: "Performance score", value: formatRate(business.performanceScore) },
+                        { label: "On-time dispatch", value: formatRate(business.onTimeDispatchRate) },
+                        { label: "Cancellation rate", value: formatRate(business.cancellationRate) },
+                        { label: "Dispute rate", value: formatRate(business.disputeRate) },
+                        { label: "Completed orders", value: business.completedOrders90d.toLocaleString("en-NG") },
+                      ].map((metric) => <div key={metric.label} className="rounded-xl border border-[#F0EAE4] bg-[#FFFCF9] p-3"><p className="text-[10px] font-semibold text-[#8B8178]">{metric.label}</p><p className="mt-2 break-words text-sm font-bold text-[#2E241F]">{metric.value}</p></div>)}
+                    </div>
+                    <p className="mt-3 text-[10px] text-[#8B8178]">Last refreshed: {business.performanceUpdatedAt ? formatDateTime(business.performanceUpdatedAt) : "Not refreshed yet"}</p>
+                  </section>
+                )}
 
                 <section className="mt-6">
                   <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">

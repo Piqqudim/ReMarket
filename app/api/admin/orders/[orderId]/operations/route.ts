@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { PaymentRefundStatus, PaymentStatus } from "@prisma/client";
 
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { getAvailableParentRefundAmount, getParentOrderUnallocatedAmount } from "@/lib/seller-order-refunds";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -78,6 +80,26 @@ export async function GET(_request: Request, context: RouteContext) {
             createdAt: true,
             updatedAt: true,
             metadata: true,
+            refunds: {
+              orderBy: { createdAt: "desc" },
+              select: {
+                id: true,
+                amount: true,
+                currency: true,
+                reason: true,
+                customerNote: true,
+                providerRefundReference: true,
+                providerStatus: true,
+                status: true,
+                sellerOrderId: true,
+                sellerOrder: { select: { sellerOrderCode: true } },
+                failureReason: true,
+                requestedAt: true,
+                processedAt: true,
+                failedAt: true,
+                createdAt: true,
+              },
+            },
           },
         },
         sellerOrders: {
@@ -92,6 +114,8 @@ export async function GET(_request: Request, context: RouteContext) {
             businessId: true,
             status: true,
             subtotal: true,
+            sellerFundedDiscount: true,
+            platformFundedDiscount: true,
             acceptedAt: true,
             rejectedAt: true,
             dispatchedAt: true,
@@ -167,10 +191,19 @@ export async function GET(_request: Request, context: RouteContext) {
       // has occurred, or that seller settlement has been completed.
       const providerVerified =
         payment.provider === "PAYSTACK" &&
-        payment.status === "SUCCESS" &&
+        payment.currency.toUpperCase() === "NGN" &&
+        (payment.status === PaymentStatus.SUCCESS || payment.status === PaymentStatus.PARTIALLY_REFUNDED || payment.status === PaymentStatus.REFUNDED) &&
         providerTransactionId !== null &&
         payment.paidAt !== null &&
         order.paidAt !== null;
+      const activeRefunds = payment.refunds.filter((refund) => refund.status !== PaymentRefundStatus.FAILED);
+      const reservedRefundAmount = activeRefunds.reduce((total, refund) => total + refund.amount, 0);
+      const parentReservedRefundAmount = activeRefunds.filter((refund) => refund.sellerOrderId === null).reduce((total, refund) => total + refund.amount, 0);
+      const hasSellerOrderRefunds = activeRefunds.some((refund) => refund.sellerOrderId !== null);
+      let parentRefundableAmount = 0;
+      let parentAllocationValid = true;
+      try { parentRefundableAmount = getParentOrderUnallocatedAmount(payment.amount, order.sellerOrders); } catch { parentAllocationValid = false; parentRefundableAmount = 0; }
+      const hasParentScopeConflict = !parentAllocationValid || (hasSellerOrderRefunds && parentReservedRefundAmount > parentRefundableAmount);
 
       return {
         id: payment.id,
@@ -190,6 +223,21 @@ export async function GET(_request: Request, context: RouteContext) {
         providerVerified,
         requiresManualReview,
         manualReviewReason,
+        refunds: payment.refunds,
+        parentRefundableAmount,
+        reservedParentRefundAmount: parentReservedRefundAmount,
+        availableRefundAmount: parentAllocationValid ? getAvailableParentRefundAmount({
+          paymentAmount: payment.amount, totalReserved: reservedRefundAmount,
+          parentReserved: parentReservedRefundAmount, parentCapacity: parentRefundableAmount,
+          hasSellerOrderRefunds,
+        }) : 0,
+        hasParentScopeConflict,
+       hasOpenRefund: payment.refunds.some((refund) =>
+    refund.status === PaymentRefundStatus.PENDING ||
+    refund.status === PaymentRefundStatus.PROCESSING ||
+    refund.status === PaymentRefundStatus.NEEDS_ATTENTION
+),
+        hasSellerOrderRefunds,
       };
     });
 

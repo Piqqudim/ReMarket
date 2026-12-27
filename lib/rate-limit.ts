@@ -14,7 +14,6 @@ export type PublicRateLimitScope =
   | "categories"
   | "featured"
   | "search"
-  | "near-me"
   | "recent-products"
   | "product-details"
   | "request-read"
@@ -27,7 +26,17 @@ export type PublicRateLimitScope =
   | "business-review-write"
   | "product-review-read"
   | "product-review-write"
-  | "account-security";
+  | "account-security"
+  | "order-dispute"
+  | "engagement-event"
+  | "offer-write"
+  | "coupon-check"
+  | "group-buy"
+  | "store-follow"
+  | "signup"
+  | "account-security-confirm"
+  | "password-change"
+  | "login";
 
 export type RateLimitResult = {
   allowed: boolean;
@@ -57,10 +66,6 @@ const PUBLIC_RATE_LIMITS: Record<
     windowMs: 60_000,
   },
 
-  "near-me": {
-    limit: 30,
-    windowMs: 60_000,
-  },
 
   "recent-products": {
     limit: 60,
@@ -81,6 +86,8 @@ const PUBLIC_RATE_LIMITS: Record<
     limit: 5,
     windowMs: 60_000,
   },
+
+
 
   /*
    * A seller may upload up to 20 images
@@ -136,6 +143,60 @@ const PUBLIC_RATE_LIMITS: Record<
   "account-security": {
     limit: 8,
     windowMs: 60_000,
+  },
+
+  "order-dispute": {
+    limit: 5,
+    windowMs: 60_000,
+  },
+
+  // Product view / add-to-cart / search-click beacons (ranking signals).
+  "engagement-event": {
+    limit: 120,
+    windowMs: 60_000,
+  },
+
+  "offer-write": {
+    limit: 10,
+    windowMs: 60_000,
+  },
+
+  "coupon-check": {
+    limit: 20,
+    windowMs: 60_000,
+  },
+
+  "group-buy": {
+    limit: 10,
+    windowMs: 60_000,
+  },
+
+  "store-follow": {
+    limit: 30,
+    windowMs: 60_000,
+  },
+
+  // Public account creation and token-confirmation endpoints perform
+  // password hashing or database writes; keep their request rates bounded.
+  signup: {
+    limit: 8,
+    windowMs: 10 * 60_000,
+  },
+
+  "account-security-confirm": {
+    limit: 10,
+    windowMs: 60_000,
+  },
+
+  "password-change": {
+    limit: 5,
+    windowMs: 10 * 60_000,
+  },
+
+  // Credentials callbacks perform expensive password-hash verification.
+  login: {
+    limit: 10,
+    windowMs: 5 * 60_000,
   },
 };
 

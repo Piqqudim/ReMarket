@@ -5,6 +5,7 @@ import { processNotificationDeliveries } from "@/lib/notification-delivery";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const noStore = { "Cache-Control": "private, no-store, max-age=0, must-revalidate" };
 function authorized(request: Request) {

@@ -16,6 +16,8 @@ const sellerUserSelect = {
   email: true,
   name: true,
   role: true,
+  accountStatus: true,
+  emailVerifiedAt: true,
   business: {
     select: {
       id: true,
@@ -138,6 +140,13 @@ export async function requireSellerAccount(): Promise<SellerAccountAuthResult> {
     return {
       authorized: false,
       response: createAuthError("Forbidden", 403),
+    };
+  }
+
+  if (user.accountStatus !== "ACTIVE" || !user.emailVerifiedAt) {
+    return {
+      authorized: false,
+      response: createAuthError("This seller account is not active or has not verified its email address.", 403),
     };
   }
 

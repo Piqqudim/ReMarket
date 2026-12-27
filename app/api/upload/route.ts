@@ -6,6 +6,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkPublicRateLimit } from "@/lib/rate-limit";
+import { readBytesBodyLimited } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 
@@ -56,7 +57,7 @@ async function requireAuthenticatedUploader(): Promise<{ authorized: true } | { 
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, role: true, accountStatus: true },
+    select: { id: true, role: true, accountStatus: true, emailVerifiedAt: true },
   });
 
   if (!user) {
@@ -71,7 +72,8 @@ async function requireAuthenticatedUploader(): Promise<{ authorized: true } | { 
 
   if (
     (user.role !== "ADMIN" && user.role !== "BUYER" && user.role !== "SELLER") ||
-    (user.role !== "ADMIN" && user.accountStatus !== "ACTIVE")
+    (user.role !== "ADMIN" && user.accountStatus !== "ACTIVE") ||
+    (user.role !== "ADMIN" && !user.emailVerifiedAt)
   ) {
     return {
       authorized: false,
@@ -211,46 +213,26 @@ export async function POST(
       );
     }
 
-    /*
-     * Reject obviously oversized requests before
-     * Next parses multipart/form-data.
-     *
-     * The actual file limit is still checked below.
-     */
-    const contentLengthHeader =
-      request.headers.get(
-        "content-length"
+    // Enforce the multipart request cap while streaming, including requests
+    // that omit Content-Length, before formData() parses the body.
+    const uploadBody = await readBytesBodyLimited(request, MAX_REQUEST_BODY_SIZE);
+    if (!uploadBody.ok) {
+      return NextResponse.json(
+        { error: uploadBody.reason === "too_large" ? "Upload request is too large." : "Unable to read upload request." },
+        { status: uploadBody.reason === "too_large" ? 413 : 400, headers: getResponseHeaders(rateLimit.headers) },
       );
-
-    if (contentLengthHeader) {
-      const contentLength =
-        Number(contentLengthHeader);
-
-      if (
-        Number.isFinite(
-          contentLength
-        ) &&
-        contentLength >
-          MAX_REQUEST_BODY_SIZE
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "Upload request is too large.",
-          },
-          {
-            status: 413,
-            headers:
-              getResponseHeaders(
-                rateLimit.headers
-              ),
-          }
-        );
-      }
     }
 
-    const formData =
-      await request.formData();
+    // Copy into a concrete ArrayBuffer: Uint8Array<ArrayBufferLike> is not
+    // accepted as BodyInit by newer TypeScript DOM definitions.
+    const multipartBody = new ArrayBuffer(uploadBody.bytes.byteLength);
+    new Uint8Array(multipartBody).set(uploadBody.bytes);
+    const multipartRequest = new Request(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: multipartBody,
+    });
+    const formData = await multipartRequest.formData();
 
     /*
      * Only one file is expected.

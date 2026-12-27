@@ -14,7 +14,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   Copy,
   Download,
   ExternalLink,
@@ -105,11 +104,6 @@ const NAV_ITEMS = [
     label: "Products",
     href: "/admin/products",
     icon: Package,
-  },
-  {
-    label: "Requests",
-    href: "/admin/requests",
-    icon: ClipboardList,
   },
   {
     label: "Content",

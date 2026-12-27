@@ -112,6 +112,7 @@ type SellerOrder = {
   itemsSubtotal: number;
   deliveryParcelCount: number;
   shipments: SellerShipment[];
+  refundSummary: { requiredAmount: number; processedAmount: number; hasOpenRefund: boolean; canReject: boolean };
 };
 
 type Pagination = {
@@ -335,6 +336,13 @@ function parseSellerOrder(raw: unknown): SellerOrder | null {
     getFirstValue(raw.subtotal, raw.itemsSubtotal, raw.totalAmount),
     calculatedSubtotal,
   );
+  const rawRefundSummary = isRecord(raw.refundSummary) ? raw.refundSummary : {};
+  const refundSummary = {
+    requiredAmount: getSafeNumber(rawRefundSummary.requiredAmount),
+    processedAmount: getSafeNumber(rawRefundSummary.processedAmount),
+    hasOpenRefund: rawRefundSummary.hasOpenRefund === true,
+    canReject: rawRefundSummary.canReject === true,
+  };
 
   return {
     id,
@@ -368,6 +376,7 @@ function parseSellerOrder(raw: unknown): SellerOrder | null {
     shipments: Array.isArray(raw.shipments)
       ? raw.shipments.map(parseShipment).filter((shipment): shipment is SellerShipment => shipment !== null)
       : [],
+    refundSummary,
   };
 }
 
@@ -493,7 +502,9 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
   const anotherOrderIsUpdating = activeOrderId !== null && !isUpdating;
 
   const statusMessage: Record<SellerOrderStatus, string> = {
-    PENDING_ACCEPTANCE: "Review this order and accept it. Rejection is temporarily unavailable while the refund workflow is being completed.",
+    PENDING_ACCEPTANCE: order.refundSummary.canReject
+      ? "The full item refund has been processed. You may now reject this seller order; reserved stock will be restored."
+      : "Review this order and accept it. To reject a paid order, contact ReMarket Admin to process a seller-order refund first.",
     ACCEPTED: "You accepted this order. Start preparing the products.",
     PROCESSING: "Update the order when the products are ready for dispatch.",
     READY_FOR_DISPATCH: "Book the buyer-selected courier. Courier pickup and delivery events will update the order automatically.",
@@ -615,7 +626,12 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
       </section>}
 
       <div className="flex flex-col gap-3 border-t border-[var(--rm-border)] bg-[var(--rm-surface-muted)]/60 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <p className="max-w-3xl text-xs leading-5 text-[var(--rm-muted)]">{statusMessage[order.status]}</p>
+        <div className="max-w-3xl space-y-1">
+          <p className="text-xs leading-5 text-[var(--rm-muted)]">{statusMessage[order.status]}</p>
+          {order.refundSummary.requiredAmount > 0 && order.refundSummary.processedAmount > 0 && order.status !== "REJECTED" && (
+            <p className="text-[11px] leading-5 text-[var(--rm-muted)]">Seller-order refund processed: {formatMoney(order.refundSummary.processedAmount)} of {formatMoney(order.refundSummary.requiredAmount)}. Delivery fees are handled separately by ReMarket Admin.</p>
+          )}
+        </div>
         {nextAction && <button
           type="button"
           disabled={isUpdating || anotherOrderIsUpdating || order.items.length === 0}
@@ -624,6 +640,19 @@ function OrderCard({ order, activeOrderId, onUpdate, onBookShipment }: {
         >
           {isUpdating ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
           {isUpdating ? "Updating..." : nextAction.label}
+        </button>}
+        {order.refundSummary.canReject && <button
+          type="button"
+          disabled={isUpdating || anotherOrderIsUpdating}
+          onClick={() => {
+            if (window.confirm("Paystack has processed the full product refund for this seller order. Reject the order and restore reserved stock?")) {
+              onUpdate(order, "REJECTED");
+            }
+          }}
+          className={`${secondaryButtonClass} w-full border-rose-200 text-rose-700 hover:bg-rose-50 sm:w-auto`}
+        >
+          {isUpdating ? <Loader2 className="h-4 w-4 animate-spin" /> : <AlertCircle className="h-4 w-4" />}
+          Reject after refund
         </button>}
         {canBookShipment && <button type="button" disabled={isUpdating || anotherOrderIsUpdating || order.items.length === 0} onClick={() => onBookShipment(order)} className={`${primaryButtonClass} w-full sm:w-auto`}>
           {isUpdating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Truck className="h-4 w-4" />}
@@ -828,7 +857,7 @@ export default function SellerOrdersPage() {
 
           <div className="flex shrink-0 items-center gap-2">
             <div className="relative z-[100] shrink-0"><NotificationBell /></div>
-            <details className="group relative hidden sm:block">
+            <details className="group relative hidden lg:block">
               <summary className="flex h-10 cursor-pointer list-none items-center gap-2 rounded-xl border border-[var(--rm-border-strong)] bg-white px-3 text-xs font-bold text-[var(--rm-text)] transition hover:bg-[var(--rm-cream)] hover:text-[var(--rm-coral-dark)] [&::-webkit-details-marker]:hidden">
                 <UserRound className="h-4 w-4" /><span>Account</span><ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
               </summary>
@@ -845,13 +874,13 @@ export default function SellerOrdersPage() {
                 <div className="border-t border-[var(--rm-border)] pt-2"><button type="button" onClick={() => void logout()} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-bold text-[var(--rm-red)] hover:bg-[var(--rm-red-bg)]"><LogOut className="h-4 w-4" />Sign out</button></div>
               </div>
             </details>
-            <button type="button" onClick={() => void logout()} className={`${secondaryButtonClass} hidden !min-h-10 !px-3 md:inline-flex`}><LogOut className="h-4 w-4" /><span>Log out</span></button>
-            <button type="button" onClick={() => setMobileNavOpen((open) => !open)} aria-expanded={mobileNavOpen} aria-label={mobileNavOpen ? "Close navigation" : "Open navigation"} className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--rm-border-strong)] text-[var(--rm-text)] sm:hidden">
+            <button type="button" onClick={() => void logout()} className={`${secondaryButtonClass} hidden !min-h-10 !px-3 lg:inline-flex`}><LogOut className="h-4 w-4" /><span>Log out</span></button>
+            <button type="button" onClick={() => setMobileNavOpen((open) => !open)} aria-expanded={mobileNavOpen} aria-label={mobileNavOpen ? "Close navigation" : "Open navigation"} className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--rm-border-strong)] text-[var(--rm-text)] lg:hidden">
               {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
 
-          {mobileNavOpen && <nav className="absolute left-0 right-0 top-full z-[110] grid max-h-[calc(100dvh-68px)] gap-1 overflow-y-auto border-b border-[var(--rm-border)] bg-white p-3 shadow-lg sm:hidden" aria-label="Mobile account and seller navigation">
+          {mobileNavOpen && <nav className="absolute left-0 right-0 top-full z-[110] grid max-h-[calc(100dvh-68px)] gap-1 overflow-y-auto border-b border-[var(--rm-border)] bg-white p-3 shadow-lg lg:hidden" aria-label="Mobile account and seller navigation">
             <p className="px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--rm-muted)]">Seller workspace</p>
             <Link onClick={() => setMobileNavOpen(false)} href="/seller" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Dashboard</Link>
             <Link onClick={() => setMobileNavOpen(false)} href="/seller#products-section" className="rounded-xl px-4 py-3 text-sm font-medium text-[var(--rm-text)] hover:bg-[var(--rm-cream)]">Manage products</Link>

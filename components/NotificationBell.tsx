@@ -367,7 +367,7 @@ function getNotificationHref(
   if (
     notification.type === "REQUEST_CREATED"
   ) {
-    return "/admin/requests";
+    return "/admin";
   }
 
   const requestId = data?.requestId;
@@ -376,9 +376,7 @@ function getNotificationHref(
     typeof requestId === "string" &&
     requestId.trim()
   ) {
-    return `/my-requests?request=${encodeURIComponent(
-      requestId.trim()
-    )}`;
+    return "/shop";
   }
 
   /*

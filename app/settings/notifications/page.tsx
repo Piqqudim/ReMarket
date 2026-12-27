@@ -18,7 +18,7 @@ type Preference = {
 };
 type ApiResponse = { error?: unknown; preferences?: unknown; preference?: unknown };
 
-const GROUP_ORDER = ["Orders and delivery", "Product reviews", "Marketplace activity", "Requests", "Service bookings", "ReMarket announcements", "Account and other updates"];
+const GROUP_ORDER = ["Orders and delivery", "Product reviews", "Marketplace activity", "ReMarket announcements", "Account and other updates"];
 const CHANNELS: Array<{ key: Channel; label: string; icon: typeof Bell }> = [
   { key: "inApp", label: "In-app", icon: Bell },
   { key: "email", label: "Email", icon: Mail },
@@ -41,16 +41,12 @@ function labelFor(type: string) {
 function descriptionFor(type: string) {
   if (type.startsWith("ORDER_") || type.startsWith("PAYMENT_")) return "Important updates about your purchases, order processing and delivery.";
   if (type.startsWith("REVIEW_")) return "Product review invitations, new feedback and seller responses.";
-  if (type.startsWith("SERVICE_BOOKING_")) return "Updates about service bookings and booking conversations.";
-  if (type.startsWith("REQUEST_")) return "Updates about buyer requests and seller responses.";
   if (type.startsWith("SYSTEM_")) return "Important announcements and platform information from ReMarket.";
   return "Updates related to your ReMarket account and marketplace activity.";
 }
 function groupFor(type: string) {
   if (type.startsWith("ORDER_") || type.startsWith("PAYMENT_")) return "Orders and delivery";
   if (type.startsWith("REVIEW_")) return "Product reviews";
-  if (type.startsWith("SERVICE_BOOKING_")) return "Service bookings";
-  if (type.startsWith("REQUEST_")) return "Requests";
   if (type.startsWith("SYSTEM_")) return "ReMarket announcements";
   if (/BUSINESS|PRODUCT|SERVICE|CLAIM/.test(type)) return "Marketplace activity";
   return "Account and other updates";
@@ -131,7 +127,7 @@ export default function NotificationSettingsPage() {
           <BrowserPushControl />
           <section className="rounded-2xl border border-[#EAE6DF] bg-white p-4 sm:p-5">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-              <div><h2 className="text-base font-bold">Notification categories</h2><p className="mt-1 text-xs leading-5 text-[#756B61]">Control the in-app bell, email and browser push independently for each event type.</p></div>
+              <div><h2 className="text-base font-bold">Notification categories</h2><p className="mt-1 text-xs leading-5 text-[#756B61]">Control the in-app bell, email and browser push independently for each event type. WhatsApp and SMS alerts are not available yet.</p></div>
               <p className="text-[10px] text-[#8A8178]">Email and browser push are off until you enable them.</p>
             </div>
             {loading ? <div className="flex items-center justify-center gap-2 py-12 text-sm text-[#756B61]"><Loader2 className="h-5 w-5 animate-spin text-[#FF5A36]"/>Loading preferences…</div> : preferences.length === 0 ? <div className="py-10 text-center text-sm text-[#756B61]">No notification categories were returned.</div> : <div className="mt-5 space-y-6">
