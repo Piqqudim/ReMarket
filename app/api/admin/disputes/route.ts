@@ -8,13 +8,22 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const STATUSES = new Set(["OPEN", "SELLER_RESPONDED", "ESCALATED", "RESOLVED_BUYER", "RESOLVED_SELLER", "CANCELLED"]);
+const STATUSES = new Set([
+  "OPEN",
+  "SELLER_RESPONDED",
+  "ESCALATED",
+  "RESOLVED_BUYER",
+  "RESOLVED_SELLER",
+  "CANCELLED",
+]);
 
 /** GET ?status=ESCALATED — buyer problem reports for ReMarket staff. */
 export async function GET(request: Request) {
   const access = await requireAdmin();
   if (!access.authorized) return authFailure(access.response);
+
   const status = new URL(request.url).searchParams.get("status");
+
   const disputes = await prisma.orderDispute.findMany({
     where: status && STATUSES.has(status) ? { status: status as DisputeStatus } : {},
     select: {
@@ -31,7 +40,13 @@ export async function GET(request: Request) {
           deliveredAt: true,
           items: {
             orderBy: { createdAt: "asc" },
-            select: { id: true, productName: true, quantity: true, unitPrice: true, lineTotal: true },
+            select: {
+              id: true,
+              productName: true,
+              quantity: true,
+              unitPrice: true,
+              lineTotal: true,
+            },
           },
           business: { select: { id: true, name: true } },
           shipments: {
@@ -74,5 +89,6 @@ export async function GET(request: Request) {
     orderBy: [{ createdAt: "desc" }],
     take: 200,
   });
+
   return json({ disputes });
 }

@@ -100,6 +100,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ dispu
           select: { id: true, amount: true, currency: true, providerRefundReference: true },
         });
         if (!linkedRefund) throw new Error("REFUND_NOT_PROCESSED_FOR_SELLER_ORDER");
+
         const outstandingRefund = await tx.paymentRefund.findFirst({
           where: {
             orderId: existing.sellerOrder.orderId,
@@ -109,7 +110,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ dispu
           select: { id: true },
         });
         if (outstandingRefund) throw new Error("SELLER_ORDER_REFUND_UNRESOLVED");
-        const alreadyLinked = await tx.orderDispute.findFirst({ where: { resolutionRefundId: linkedRefund.id }, select: { id: true } });
+
+        const alreadyLinked = await tx.orderDispute.findFirst({
+          where: { resolutionRefundId: linkedRefund.id },
+          select: { id: true },
+        });
         if (alreadyLinked) throw new Error("REFUND_ALREADY_LINKED");
       }
 
@@ -162,6 +167,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ dispu
           refundReference: linkedRefund?.providerRefundReference ?? null,
         } as Prisma.InputJsonValue,
       });
+
       return updated;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
