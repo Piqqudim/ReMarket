@@ -1,9 +1,10 @@
 "use client";
 
+import { isLoginRateLimitError } from "@/lib/login-error";
+
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { signIn } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { getSession, signIn, signOut } from "next-auth/react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,13 +17,29 @@ import {
   Store,
 } from "lucide-react";
 
+type AdminSessionUser = {
+  id?: unknown;
+  email?: unknown;
+  role?: unknown;
+};
+
+function getSessionUser(session: unknown): AdminSessionUser | null {
+  if (typeof session !== "object" || session === null) return null;
+
+  const user = (session as { user?: unknown }).user;
+  if (typeof user !== "object" || user === null || Array.isArray(user)) {
+    return null;
+  }
+
+  return user as AdminSessionUser;
+}
+
 export default function AdminLogin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const router = useRouter();
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -42,6 +59,7 @@ export default function AdminLogin() {
     }
 
     setLoading(true);
+    let credentialsAccepted = false;
 
     try {
       const result = await signIn("credentials", {
@@ -52,14 +70,65 @@ export default function AdminLogin() {
       });
 
       if (!result || result.error || result.ok !== true) {
+        if (isLoginRateLimitError(result?.error)) {
+          setError("Too many sign-in attempts. Please wait before trying again.");
+          return;
+        }
         setError("Invalid email or password.");
         return;
       }
 
-      router.replace("/admin");
-      router.refresh();
+      credentialsAccepted = true;
+
+      // Credentials are shared by buyer, seller and admin accounts. Never
+      // enter the admin workspace based only on a successful credentials
+      // response; verify the newly issued session and its role first.
+      const session = await getSession();
+      const sessionUser = getSessionUser(session);
+      const sessionEmail =
+        typeof sessionUser?.email === "string"
+          ? sessionUser.email.trim().toLowerCase()
+          : "";
+      const isVerifiedAdminSession =
+        typeof sessionUser?.id === "string" &&
+        sessionUser.id.trim().length > 0 &&
+        sessionUser.role === "ADMIN" &&
+        sessionEmail === cleanEmail;
+
+      if (!isVerifiedAdminSession) {
+        await signOut({ redirect: false }).catch((signOutError) => {
+          console.error("Unable to clear non-admin session:", signOutError);
+        });
+        credentialsAccepted = false;
+
+        if (sessionUser?.role === "BUYER") {
+          setError("This is a buyer account. Please use the buyer login page.");
+        } else if (sessionUser?.role === "SELLER") {
+          setError("This is a seller account. Please use the seller login page.");
+        } else {
+          setError("We could not verify administrator access for this account.");
+        }
+        return;
+      }
+
+      credentialsAccepted = false;
+
+      // A full navigation ensures the new session cookie is included when
+      // the protected admin workspace is requested.
+      window.location.replace("/admin");
     } catch (loginError) {
       console.error("Admin login error:", loginError);
+
+      if (isLoginRateLimitError(loginError)) {
+        setError("Too many sign-in attempts. Please wait before trying again.");
+        return;
+      }
+
+      if (credentialsAccepted) {
+        await signOut({ redirect: false }).catch((signOutError) => {
+          console.error("Unable to clear unverified admin session:", signOutError);
+        });
+      }
       setError("Something went wrong. Please try again.");
     } finally {
       setLoading(false);

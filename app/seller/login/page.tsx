@@ -1,5 +1,7 @@
 "use client";
 
+import { isLoginRateLimitError } from "@/lib/login-error";
+
 import {
   Suspense,
   useState,
@@ -149,28 +151,17 @@ function SellerLoginContent() {
       });
 
       if (!result || result.error || result.ok !== true) {
-        // Attempt a rate-limited verification resend for an unverified
-        // account. The API deliberately returns a generic response for
-        // addresses that do not match an eligible account.
-        setShowVerificationHelp(true);
-        let verificationHelp = "If this account still needs verification, ReMarket has processed a verification-email request when eligible. Check your inbox and spam folder.";
-        try {
-          const resendResponse = await fetch("/api/auth/email-verification/resend", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: trimmedEmail }),
-          });
-          const resendPayload: unknown = await resendResponse.json().catch(() => null);
-          const resendRecord = typeof resendPayload === "object" && resendPayload !== null
-            ? resendPayload as Record<string, unknown>
-            : {};
-          if (!resendResponse.ok && typeof resendRecord.error === "string") {
-            verificationHelp = resendRecord.error;
-          }
-        } catch {
-          verificationHelp = "We could not request a verification email right now. You can try again from the email verification page.";
+        if (isLoginRateLimitError(result?.error)) {
+          setError("Too many sign-in attempts. Please wait before trying again.");
+          return;
         }
-        setError(`Unable to sign in. Check your email and password. ${verificationHelp}`);
+
+        // Do not trigger an email for every failed password attempt. Keep
+        // verification as an explicit action on the verification page.
+        setShowVerificationHelp(true);
+        setError(
+          "Unable to sign in. Check your email and password. New accounts must verify their email before signing in."
+        );
         return;
       }
 
@@ -217,6 +208,11 @@ function SellerLoginContent() {
       window.location.replace(callbackUrl);
     } catch (loginError) {
       console.error("Seller login error:", loginError);
+
+      if (isLoginRateLimitError(loginError)) {
+        setError("Too many sign-in attempts. Please wait before trying again.");
+        return;
+      }
 
       // If credentials were accepted but session verification failed, clear
       // the uncertain session so the next attempt starts from a clean state.

@@ -12,7 +12,7 @@ import {
 } from "@/lib/referrals";
 
 const MAX_NAME_LENGTH = 100;
-const MAX_EMAIL_LENGTH = 320;
+const MAX_EMAIL_LENGTH = 254;
 const MAX_REQUEST_BODY_SIZE = 32 * 1024;
 
 function cleanString(value: unknown): string {

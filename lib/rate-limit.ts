@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 
 type RateLimitConfig = {
   limit: number;
@@ -216,33 +216,42 @@ const CLEANUP_INTERVAL_MS = 30_000;
 
 let nextCleanupAt = 0;
 
-function getClientIp(request: NextRequest): string {
+type RateLimitHeaderCollection =
+  | Headers
+  | Record<string, string | string[] | undefined>;
+
+function readHeader(
+  headers: RateLimitHeaderCollection,
+  name: string,
+): string | null {
+  if (headers instanceof Headers) {
+    return headers.get(name);
+  }
+
+  const value = headers[name.toLowerCase()] ?? headers[name];
+  if (Array.isArray(value)) {
+    return value[0]?.trim() || null;
+  }
+
+  return typeof value === "string" ? value.trim() || null : null;
+}
+
+function getClientIpFromHeaders(
+  headers: RateLimitHeaderCollection,
+): string {
   /*
    * Prefer the IP supplied by the hosting proxy.
    *
    * The deployment proxy must overwrite or sanitize
    * these headers to prevent client spoofing.
    */
-  const realIp = request.headers
-    .get("x-real-ip")
-    ?.trim();
+  const realIp = readHeader(headers, "x-real-ip");
+  if (realIp) return realIp;
 
-  if (realIp) {
-    return realIp;
-  }
-
-  const forwardedFor = request.headers.get(
-    "x-forwarded-for"
-  );
-
+  const forwardedFor = readHeader(headers, "x-forwarded-for");
   if (forwardedFor) {
-    const firstIp = forwardedFor
-      .split(",")[0]
-      ?.trim();
-
-    if (firstIp) {
-      return firstIp;
-    }
+    const firstIp = forwardedFor.split(",")[0]?.trim();
+    if (firstIp) return firstIp;
   }
 
   return "unknown";
@@ -319,16 +328,15 @@ function makeHeaders(
   return headers;
 }
 
-export function checkPublicRateLimit(
-  request: NextRequest,
-  scope: PublicRateLimitScope
+function checkPublicRateLimitForIp(
+  clientIp: string,
+  scope: PublicRateLimitScope,
 ): RateLimitResult {
   const config = PUBLIC_RATE_LIMITS[scope];
   const now = Date.now();
 
   cleanupExpiredEntriesIfDue(now);
 
-  const clientIp = getClientIp(request);
   const key = `${scope}:${clientIp}`;
   const existing = store.get(key);
 
@@ -402,4 +410,34 @@ export function checkPublicRateLimit(
       retryAfterSeconds
     ),
   };
+}
+
+/**
+ * Apply a public rate limit using the headers from a standard NextRequest.
+ * This remains the entry point used by ordinary Next.js route handlers.
+ */
+export function checkPublicRateLimit(
+  request: NextRequest,
+  scope: PublicRateLimitScope,
+): RateLimitResult {
+  return checkPublicRateLimitForIp(
+    getClientIpFromHeaders(request.headers),
+    scope,
+  );
+}
+
+/**
+ * Apply a public rate limit from NextAuth v4's Credentials authorize request.
+ * NextAuth supplies request headers as a Node-style string record rather than
+ * a Web Headers instance, so this adapter keeps throttling inside authorize
+ * without wrapping or altering the App Router route handler.
+ */
+export function checkPublicRateLimitFromHeaders(
+  headers: Record<string, string | string[] | undefined>,
+  scope: PublicRateLimitScope,
+): RateLimitResult {
+  return checkPublicRateLimitForIp(
+    getClientIpFromHeaders(headers),
+    scope,
+  );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { isLoginRateLimitError } from "@/lib/login-error";
+
 import { Suspense, useState, type FormEvent } from "react";
 import { signOut } from "@/lib/client-auth";
 import { getSession, signIn } from "next-auth/react";
@@ -130,28 +132,20 @@ function BuyerLoginContent() {
       });
 
       if (!result || result.error || result.ok !== true) {
-        // A credentials failure can also mean this account has not verified
-        // its email. The resend endpoint only sends to eligible, unverified
-        // BUYER/SELLER accounts and applies its own rate limits.
-        setShowVerificationHelp(true);
-        let verificationHelp = "If this account still needs verification, ReMarket has processed a verification-email request when eligible. Check your inbox and spam folder.";
-        try {
-          const resendResponse = await fetch("/api/auth/email-verification/resend", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: trimmedEmail }),
-          });
-          const resendPayload: unknown = await resendResponse.json().catch(() => null);
-          const resendRecord = typeof resendPayload === "object" && resendPayload !== null
-            ? resendPayload as Record<string, unknown>
-            : {};
-          if (!resendResponse.ok && typeof resendRecord.error === "string") {
-            verificationHelp = resendRecord.error;
-          }
-        } catch {
-          verificationHelp = "We could not request a verification email right now. You can try again from the email verification page.";
+        if (isLoginRateLimitError(result?.error)) {
+          setShowVerificationHelp(false);
+          setError("Too many sign-in attempts. Please wait before trying again.");
+          return;
         }
-        setError(`Unable to sign in. Check your email and password. ${verificationHelp}`);
+
+        // A failed credentials response may mean an incorrect password or
+        // an unverified account. Do not send email automatically after every
+        // failed login attempt; the verification page provides an explicit
+        // resend action for the user.
+        setShowVerificationHelp(true);
+        setError(
+          "Unable to sign in. Check your email and password. New accounts must verify their email before signing in."
+        );
         return;
       }
 
@@ -197,6 +191,12 @@ function BuyerLoginContent() {
       router.refresh();
     } catch (loginError) {
       console.error("Buyer login error:", loginError);
+
+      if (isLoginRateLimitError(loginError)) {
+        setShowVerificationHelp(false);
+        setError("Too many sign-in attempts. Please wait before trying again.");
+        return;
+      }
 
       // Fail closed if credentials were accepted but session verification failed.
       if (cleanupRequired) {

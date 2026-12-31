@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { hashUserPassword, isVersionedPasswordHash, verifyUserPassword } from "./password-hashing";
 
 import { prisma } from "./prisma";
+import { checkPublicRateLimitFromHeaders } from "./rate-limit";
 
 const VALID_ROLES = ["ADMIN", "SELLER", "BUYER"] as const;
 type AuthRole = (typeof VALID_ROLES)[number];
@@ -62,7 +63,27 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
+        // Enforce login throttling inside Credentials authorize. This keeps the
+        // NextAuth App Router handler untouched and uses the request headers
+        // exposed by the v4 CredentialsProvider contract.
+        const loginRateLimit = checkPublicRateLimitFromHeaders(
+          request.headers ?? {},
+          "login",
+        );
+
+        if (!loginRateLimit.allowed) {
+          const waitMinutes = Math.max(
+            1,
+            Math.ceil(loginRateLimit.retryAfterSeconds / 60),
+          );
+          const rateLimitError = new Error(
+            `Too many sign-in attempts. Please try again in ${waitMinutes} minute${waitMinutes === 1 ? "" : "s"}.`,
+          );
+          rateLimitError.name = "TooManyLoginAttempts";
+          throw rateLimitError;
+        }
+
         if (
           typeof credentials?.email !== "string" ||
           typeof credentials.password !== "string" ||

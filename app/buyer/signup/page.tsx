@@ -162,7 +162,7 @@ export default function BuyerSignup() {
                         clearError();
                       }}
                       autoComplete="name"
-                      maxLength={120}
+                      maxLength={100}
                       required
                       disabled={loading}
                       aria-invalid={Boolean(error)}
@@ -201,7 +201,7 @@ export default function BuyerSignup() {
                     />
                   </div>
                   <p className="mt-1.5 text-[11px] leading-5 text-[var(--rm-muted)]">
-                    Use an existing email address that you can access. It must already exist because we send a verification link to it.
+                    Use an email address you can access. We will send a verification link to that address.
                   </p>
                 </div>
 
